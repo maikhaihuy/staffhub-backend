@@ -231,6 +231,50 @@ describe('MasterShiftsService', () => {
       );
     });
 
+    it('keeps template wall-clock times regardless of the server timezone', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue({
+        id: 6,
+        branchId: 1,
+        name: 'Ngày',
+        startTime: new Date('1970-01-01T08:00:00Z'),
+        endTime: new Date('1970-01-01T21:30:00Z'),
+        subShiftTemplates: [
+          {
+            id: 21,
+            name: 'Tối',
+            type: SubShiftType.MAIN,
+            startTime: new Date('1970-01-01T16:00:00Z'),
+            endTime: new Date('1970-01-01T21:30:00Z'),
+            maxAssignments: 2,
+          },
+        ],
+        taskTemplates: [],
+      });
+      tx.masterShift.create.mockResolvedValue({ id: 101 });
+      tx.subShift.create.mockResolvedValue({ id: 201, subShiftTemplateId: 21 });
+      tx.masterShift.findUnique.mockResolvedValue(shift);
+
+      await service.generateFromTemplate(6, '2026-11-30', 1);
+
+      expect(tx.masterShift.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            workDate: new Date('2026-11-30T00:00:00.000Z'),
+            startTime: new Date('2026-11-30T08:00:00.000Z'),
+            endTime: new Date('2026-11-30T21:30:00.000Z'),
+          }),
+        }),
+      );
+      expect(tx.subShift.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            startTime: new Date('2026-11-30T16:00:00.000Z'),
+            endTime: new Date('2026-11-30T21:30:00.000Z'),
+          }),
+        }),
+      );
+    });
+
     it('throws NotFound when the template does not exist', async () => {
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(null);
       await expect(
