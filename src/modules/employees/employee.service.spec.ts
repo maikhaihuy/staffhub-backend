@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { FieldValidationException } from '@common/exceptions/field-validation.exception';
 import { Prisma, UserStatus } from '@prisma/client';
 import { EmployeesService } from './employee.service';
@@ -16,6 +16,19 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
+const managerOfBranch1 = caslAbilityFactory.createForUser({
+  permissions: ['create', 'read', 'update'].map((action) => ({
+    action,
+    subject: 'employees',
+    condition: {
+      employeeBranches: { some: { branchId: { in: '$managedBranches' } } },
+    },
+  })),
+  managedBranches: [1],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'employees' }],
 });
@@ -159,7 +172,7 @@ describe('EmployeesService', () => {
         employeeBranches: [],
       });
 
-      const result = await service.create(createDto, 1);
+      const result = await service.create(createDto, 1, adminAbility);
 
       expect(tx.role.findFirstOrThrow).toHaveBeenCalledWith({
         where: { name: 'Employee' },
@@ -197,9 +210,9 @@ describe('EmployeesService', () => {
     it('rejects with FieldValidationException and creates no Employee when a User with that phone number already exists', async () => {
       tx.user.findUnique.mockResolvedValue({ id: 5 });
 
-      await expect(service.create(createDto, 1)).rejects.toBeInstanceOf(
-        FieldValidationException,
-      );
+      await expect(
+        service.create(createDto, 1, adminAbility),
+      ).rejects.toBeInstanceOf(FieldValidationException);
 
       expect(tx.user.create).not.toHaveBeenCalled();
       expect(tx.employee.create).not.toHaveBeenCalled();
@@ -248,27 +261,28 @@ describe('EmployeesService', () => {
 
   describe('update', () => {
     it('throws NotFound when the employee does not exist', async () => {
-      prismaService.employee.findUnique.mockResolvedValue(null);
+      prismaService.employee.findFirst.mockResolvedValue(null);
       await expect(
-        service.update(99, { fullName: 'New Name' }, 1),
+        service.update(99, { fullName: 'New Name' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('rejects reassigning to a phone number already used by another employee', async () => {
-      prismaService.employee.findUnique
-        .mockResolvedValueOnce(employeeRow)
-        .mockResolvedValueOnce({ ...employeeRow, id: 2 });
+      prismaService.employee.findFirst.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.findUnique.mockResolvedValueOnce({
+        ...employeeRow,
+        id: 2,
+      });
 
       await expect(
-        service.update(1, { phoneNumber: '0900000999' }, 1),
+        service.update(1, { phoneNumber: '0900000999' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(FieldValidationException);
       expect(prismaService.employee.update).not.toHaveBeenCalled();
     });
 
     it('updates an employee and resyncs its branch assignments', async () => {
-      prismaService.employee.findUnique
-        .mockResolvedValueOnce(employeeRow)
-        .mockResolvedValueOnce(null);
+      prismaService.employee.findFirst.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.findUnique.mockResolvedValueOnce(null);
       prismaService.employee.update.mockResolvedValue({
         ...employeeRow,
         fullName: 'Jane Updated',
@@ -279,6 +293,7 @@ describe('EmployeesService', () => {
         1,
         { fullName: 'Jane Updated', branchIds: [2] },
         1,
+        adminAbility,
       );
 
       expect(result.fullName).toBe('Jane Updated');
@@ -298,7 +313,7 @@ describe('EmployeesService', () => {
 
   describe('terminationDate', () => {
     it('stores a termination date as a calendar date and returns it', async () => {
-      prismaService.employee.findUnique.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.findFirst.mockResolvedValueOnce(employeeRow);
       prismaService.employee.update.mockResolvedValue({
         ...employeeRow,
         terminationDate: new Date('2026-12-15T00:00:00.000Z'),
@@ -308,6 +323,7 @@ describe('EmployeesService', () => {
         1,
         { terminationDate: '2026-12-15' },
         1,
+        adminAbility,
       );
 
       expect(prismaService.employee.update).toHaveBeenCalledWith(
@@ -323,13 +339,13 @@ describe('EmployeesService', () => {
     });
 
     it('rejects a termination date before the stored official start date', async () => {
-      prismaService.employee.findUnique.mockResolvedValueOnce({
+      prismaService.employee.findFirst.mockResolvedValueOnce({
         ...employeeRow,
         officialStartDate: new Date('2026-10-12T00:00:00.000Z'),
       });
 
       await expect(
-        service.update(1, { terminationDate: '2026-10-01' }, 1),
+        service.update(1, { terminationDate: '2026-10-01' }, 1, adminAbility),
       ).rejects.toMatchObject({
         response: { errors: { terminationDate: expect.any(Array) } },
       });
@@ -337,18 +353,23 @@ describe('EmployeesService', () => {
     });
 
     it('rejects moving the start date after a stored termination date', async () => {
-      prismaService.employee.findUnique.mockResolvedValueOnce({
+      prismaService.employee.findFirst.mockResolvedValueOnce({
         ...employeeRow,
         terminationDate: new Date('2026-11-01T00:00:00.000Z'),
       });
 
       await expect(
-        service.update(1, { probationStartDate: '2026-11-15' }, 1),
+        service.update(
+          1,
+          { probationStartDate: '2026-11-15' },
+          1,
+          adminAbility,
+        ),
       ).rejects.toBeInstanceOf(FieldValidationException);
     });
 
     it('clears the termination date with null', async () => {
-      prismaService.employee.findUnique.mockResolvedValueOnce({
+      prismaService.employee.findFirst.mockResolvedValueOnce({
         ...employeeRow,
         terminationDate: new Date('2026-12-15T00:00:00.000Z'),
       });
@@ -357,7 +378,7 @@ describe('EmployeesService', () => {
         terminationDate: null,
       });
 
-      await service.update(1, { terminationDate: null }, 1);
+      await service.update(1, { terminationDate: null }, 1, adminAbility);
 
       expect(prismaService.employee.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -367,10 +388,10 @@ describe('EmployeesService', () => {
     });
 
     it('leaves the stored termination date untouched when not sent', async () => {
-      prismaService.employee.findUnique.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.findFirst.mockResolvedValueOnce(employeeRow);
       prismaService.employee.update.mockResolvedValue(employeeRow);
 
-      await service.update(1, { fullName: 'Jane' }, 1);
+      await service.update(1, { fullName: 'Jane' }, 1, adminAbility);
 
       expect(prismaService.employee.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -495,6 +516,50 @@ describe('EmployeesService', () => {
           data: [expect.objectContaining({ rate: expect.anything() })],
         }),
       );
+    });
+  });
+  describe('managed-branch write scope', () => {
+    it('403s creating an employee in a branch the manager does not manage', async () => {
+      await expect(
+        service.create(
+          {
+            fullName: 'Nhân viên mới',
+            phoneNumber: '0900000777',
+            branchIds: [1, 2],
+            primaryBranchId: 1,
+          },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prismaService.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('404s updating an employee outside the manager scope', async () => {
+      prismaService.employee.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(5, { fullName: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prismaService.employee.findFirst).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: 5, AND: expect.any(Array) }),
+      });
+    });
+
+    it('403s moving an in-scope employee to an unmanaged branch', async () => {
+      prismaService.employee.findFirst.mockResolvedValue(employeeRow);
+      await expect(
+        service.update(1, { branchIds: [2] }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prismaService.employee.update).not.toHaveBeenCalled();
+    });
+
+    it('self-service updates (null ability) look the employee up by id only', async () => {
+      prismaService.employee.findFirst.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.update.mockResolvedValue(employeeRow);
+      await service.update(1, { email: 'a@b.c' }, 1, null);
+      expect(prismaService.employee.findFirst).toHaveBeenCalledWith({
+        where: { id: 1 },
+      });
     });
   });
 });

@@ -2,7 +2,10 @@ import { TaskTemplateResponseDto } from './dto/task-template-response.dto';
 import { TaskTemplateWithRelations } from './task-template.types';
 
 export class TaskTemplateMapper {
-  static toDto(template: TaskTemplateWithRelations): TaskTemplateResponseDto {
+  static toDto(
+    this: void,
+    template: TaskTemplateWithRelations,
+  ): TaskTemplateResponseDto {
     return {
       id: template.id,
       branchId: template.branchId,

@@ -4,7 +4,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '@modules/prisma/prisma.service';
-import { Prisma, PayPeriodStatus, TimeLogStatus } from '@prisma/client';
+import {
+  Prisma,
+  PayPeriodStatus,
+  PayrollEntry,
+  TimeLogStatus,
+} from '@prisma/client';
 import { PayrollEntryResponseDto } from './dto/payroll-entry-response.dto';
 import { GeneratePayrollEntriesResultDto } from './dto/payroll-entry-response.dto';
 import { PayrollEntrySummaryResponseDto } from './dto/payroll-entry-summary-response.dto';
@@ -13,6 +18,7 @@ import { payrollEntryInclude } from './payroll-entry.types';
 import { PayrollEntryMapper } from './payroll-entry.mapper';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { inScope } from '@modules/casl/scoped-write';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 
 const MS_PER_HOUR = 1000 * 60 * 60;
@@ -60,9 +66,17 @@ export class PayrollEntryService {
     id: number,
     bonus: number,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<PayrollEntryResponseDto> {
-    const before = await this.prisma.payrollEntry.findUnique({
-      where: { id },
+    // Out-of-scope entries (another branch's shift, for a Manager) are
+    // reported as not found.
+    const before = await this.prisma.payrollEntry.findFirst({
+      where: inScope<Prisma.PayrollEntryWhereInput>(
+        id,
+        ability,
+        'update',
+        SUBJECT,
+      ),
     });
     if (!before) {
       throw new NotFoundException(`Payroll entry with ID ${id} not found.`);
@@ -87,7 +101,7 @@ export class PayrollEntryService {
   }
 
   async remove(id: number, currentUserId: number): Promise<void> {
-    let deleted;
+    let deleted: PayrollEntry;
     try {
       deleted = await this.prisma.payrollEntry.delete({ where: { id } });
     } catch (error) {

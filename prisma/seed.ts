@@ -431,7 +431,28 @@ async function main() {
     // Managers may award a discretionary bonus on a payroll entry, but get no
     // other payroll-entries/pay-periods access (unconditioned, same shape as
     // Admin's grant — see expose-employee-facing-earnings-summary design.md).
-    { subject: 'payroll-entries', actions: ['update'] },
+    {
+      subject: 'payroll-entries',
+      actions: ['update'],
+      // Only entries whose shift belongs to a managed branch.
+      condition: {
+        timeLog: {
+          is: {
+            assignment: {
+              is: {
+                subShift: {
+                  is: {
+                    masterShift: {
+                      is: { branchId: { in: '$managedBranches' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     // Custom actions: managers oversee the full operational lifecycle.
     {
       subject: 'assignments',
@@ -440,7 +461,13 @@ async function main() {
     },
     { subject: 'leave-requests', actions: ['approve', 'cancel'] },
     { subject: 'time-logs', actions: ['verify'] },
-    { subject: 'master-shifts', actions: ['generate'] },
+    // Generating shifts is limited to templates of branches the manager
+    // manages (checked against the template's branchId).
+    {
+      subject: 'master-shifts',
+      actions: ['generate'],
+      condition: { branchId: { in: '$managedBranches' } },
+    },
     { subject: 'tasks', actions: ['complete'] },
     // Any caller may upload a file (e.g. task-completion evidence) —
     // nothing to scope against yet, so unconditioned.

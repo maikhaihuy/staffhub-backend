@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, ShiftStatus, SubShiftType, TaskType } from '@prisma/client';
 import { MasterShiftsService } from './master-shift.service';
 import { PrismaService } from '@modules/prisma/prisma.service';
@@ -10,6 +14,19 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const managerOfBranch1 = caslAbilityFactory.createForUser({
+  permissions: [
+    ...['create', 'read', 'update', 'delete', 'generate'].map((action) => ({
+      action,
+      subject: 'master-shifts',
+      condition: { branchId: { in: '$managedBranches' } },
+    })),
+  ],
+  managedBranches: [1],
+});
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'master-shifts' }],
 });
@@ -102,13 +119,13 @@ describe('MasterShiftsService', () => {
     it('creates a master shift', async () => {
       prisma.branch.findUnique.mockResolvedValue({ id: 1 });
       prisma.masterShift.create.mockResolvedValue(shift);
-      const result = await service.create(dto, 1);
+      const result = await service.create(dto, 1, adminAbility);
       expect(result.id).toBe(1);
     });
 
     it('throws NotFound when the branch does not exist', async () => {
       prisma.branch.findUnique.mockResolvedValue(null);
-      await expect(service.create(dto, 1)).rejects.toBeInstanceOf(
+      await expect(service.create(dto, 1, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
@@ -123,6 +140,7 @@ describe('MasterShiftsService', () => {
             endTime: '2026-01-01T08:00:00Z',
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -130,7 +148,7 @@ describe('MasterShiftsService', () => {
     it('rejects a duplicate branch+date+title (P2002 -> 400)', async () => {
       prisma.branch.findUnique.mockResolvedValue({ id: 1 });
       prisma.masterShift.create.mockRejectedValue(p2002);
-      await expect(service.create(dto, 1)).rejects.toBeInstanceOf(
+      await expect(service.create(dto, 1, adminAbility)).rejects.toBeInstanceOf(
         BadRequestException,
       );
     });
@@ -141,7 +159,7 @@ describe('MasterShiftsService', () => {
         branchId: 2,
       });
       await expect(
-        service.create({ ...dto, masterShiftTemplateId: 5 }, 1),
+        service.create({ ...dto, masterShiftTemplateId: 5 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.branch.findUnique).not.toHaveBeenCalled();
     });
@@ -190,7 +208,12 @@ describe('MasterShiftsService', () => {
       tx.subShift.create.mockResolvedValue({ id: 200, subShiftTemplateId: 20 });
       tx.masterShift.findUnique.mockResolvedValue(shift);
 
-      const result = await service.generateFromTemplate(5, '2026-01-01', 1);
+      const result = await service.generateFromTemplate(
+        5,
+        '2026-01-01',
+        1,
+        adminAbility,
+      );
 
       expect(result.id).toBe(1);
       expect(tx.masterShift.create).toHaveBeenCalledWith(
@@ -255,7 +278,7 @@ describe('MasterShiftsService', () => {
       tx.subShift.create.mockResolvedValue({ id: 201, subShiftTemplateId: 21 });
       tx.masterShift.findUnique.mockResolvedValue(shift);
 
-      await service.generateFromTemplate(6, '2026-11-30', 1);
+      await service.generateFromTemplate(6, '2026-11-30', 1, adminAbility);
 
       expect(tx.masterShift.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -280,7 +303,7 @@ describe('MasterShiftsService', () => {
     it('throws NotFound when the template does not exist', async () => {
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(null);
       await expect(
-        service.generateFromTemplate(999, '2026-01-01', 1),
+        service.generateFromTemplate(999, '2026-01-01', 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -329,42 +352,101 @@ describe('MasterShiftsService', () => {
 
   describe('update', () => {
     it('throws NotFound when the master shift does not exist', async () => {
-      prisma.masterShift.findUnique.mockResolvedValue(null);
+      prisma.masterShift.findFirst.mockResolvedValue(null);
       await expect(
-        service.update(99, { title: 'Evening' }, 1),
+        service.update(99, { title: 'Evening' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('throws NotFound when reassigning to a missing branch', async () => {
-      prisma.masterShift.findUnique.mockResolvedValue(shift);
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
       prisma.branch.findUnique.mockResolvedValue(null);
       await expect(
-        service.update(1, { branchId: 999 }, 1),
+        service.update(1, { branchId: 999 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('updates a master shift', async () => {
-      prisma.masterShift.findUnique.mockResolvedValue(shift);
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
       prisma.masterShift.update.mockResolvedValue({
         ...shift,
         title: 'Evening',
       });
-      const result = await service.update(1, { title: 'Evening' }, 1);
+      const result = await service.update(
+        1,
+        { title: 'Evening' },
+        1,
+        adminAbility,
+      );
       expect(result.title).toBe('Evening');
+    });
+  });
+
+  describe('managed-branch write scope', () => {
+    it('403s creating for an unmanaged branch', async () => {
+      prisma.branch.findUnique.mockResolvedValue({ id: 2 });
+      await expect(
+        service.create(
+          {
+            branchId: 2,
+            workDate: '2026-11-30',
+            title: 'Ngày',
+            startTime: '2026-11-30T08:00:00Z',
+            endTime: '2026-11-30T21:30:00Z',
+          },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.masterShift.create).not.toHaveBeenCalled();
+    });
+
+    it('403s generating from another branch template', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue({
+        id: 9,
+        branchId: 2,
+        name: 'Ngày',
+        startTime: new Date('1970-01-01T08:00:00Z'),
+        endTime: new Date('1970-01-01T21:30:00Z'),
+        subShiftTemplates: [],
+        taskTemplates: [],
+      });
+      await expect(
+        service.generateFromTemplate(9, '2026-11-30', 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('404s updating or deleting outside scope', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(1, { title: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(1, managerOfBranch1)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('403s moving a shift to an unmanaged branch', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
+      prisma.branch.findUnique.mockResolvedValue({ id: 2 });
+      await expect(
+        service.update(1, { branchId: 2 }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 
   describe('remove', () => {
     it('throws NotFound when the master shift does not exist', async () => {
-      prisma.masterShift.findUnique.mockResolvedValue(null);
-      await expect(service.remove(99)).rejects.toBeInstanceOf(
+      prisma.masterShift.findFirst.mockResolvedValue(null);
+      await expect(service.remove(99, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
 
     it('deletes a master shift', async () => {
-      prisma.masterShift.findUnique.mockResolvedValue(shift);
-      const result = await service.remove(1);
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
+      const result = await service.remove(1, adminAbility);
       expect(prisma.masterShift.delete).toHaveBeenCalledWith({
         where: { id: 1 },
       });

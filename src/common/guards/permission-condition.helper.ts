@@ -153,4 +153,6 @@ export const MANAGED_BRANCHES_SCOPABLE_SUBJECT_FIELDS: Record<
   // deeper.
   assignments: ['subShift.masterShift.branchId'],
   availability: ['subShift.masterShift.branchId'],
+  // Payroll entry -> time log -> assignment -> sub shift -> master shift.
+  'payroll-entries': ['timeLog.assignment.subShift.masterShift.branchId'],
 };

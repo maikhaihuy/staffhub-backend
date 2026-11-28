@@ -12,6 +12,7 @@ import { SubShiftTemplateMapper } from './sub-shift-template.mapper';
 import { subShiftTemplateInclude } from './sub-shift-template.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 import {
   assertHeadcountWithinCeiling,
   mergeNullable,
@@ -26,11 +27,13 @@ export class SubShiftTemplatesService {
   async create(
     dto: CreateSubShiftTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<SubShiftTemplateResponseDto> {
     await this.ensureBranchAndMasterTemplate(
       dto.branchId,
       dto.masterShiftTemplateId,
     );
+    assertCanWrite(ability, 'create', SUBJECT, { branchId: dto.branchId });
     this.validateTimeRange(dto.startTime, dto.endTime);
     assertHeadcountWithinCeiling(dto.requiredHeadcount, dto.maxAssignments);
 
@@ -91,9 +94,13 @@ export class SubShiftTemplatesService {
     return SubShiftTemplateMapper.toDto(template);
   }
 
-  private async findExisting(id: number): Promise<SubShiftTemplateResponseDto> {
-    const template = await this.prisma.subShiftTemplate.findUnique({
-      where: { id },
+  private async findExisting(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ): Promise<SubShiftTemplateResponseDto> {
+    const template = await this.prisma.subShiftTemplate.findFirst({
+      where: inScope(id, ability, action, SUBJECT),
       include: subShiftTemplateInclude,
     });
     if (!template) throw new NotFoundException('Sub shift template not found');
@@ -104,12 +111,16 @@ export class SubShiftTemplatesService {
     id: number,
     dto: UpdateSubShiftTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<SubShiftTemplateResponseDto> {
-    const existing = await this.findExisting(id);
+    const existing = await this.findExisting(id, ability, 'update');
     const branchId = dto.branchId ?? existing.branchId;
     const masterShiftTemplateId =
       dto.masterShiftTemplateId ?? existing.masterShiftTemplateId;
     await this.ensureBranchAndMasterTemplate(branchId, masterShiftTemplateId);
+    if (branchId !== existing.branchId) {
+      assertCanWrite(ability, 'update', SUBJECT, { branchId });
+    }
 
     const startTime = dto.startTime ?? existing.startTime.toISOString();
     const endTime = dto.endTime ?? existing.endTime.toISOString();
@@ -132,8 +143,8 @@ export class SubShiftTemplatesService {
     return SubShiftTemplateMapper.toDto(template);
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    await this.findExisting(id, ability, 'delete');
     await this.prisma.subShiftTemplate.delete({ where: { id } });
     return { message: 'Sub shift template deleted successfully' };
   }

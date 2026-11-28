@@ -104,8 +104,14 @@ export class PayrollEntriesController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdatePayrollEntryBonusDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<PayrollEntryResponseDto> {
-    return this.payrollEntryService.updateBonus(id, dto.bonus, user.userId);
+    return this.payrollEntryService.updateBonus(
+      id,
+      dto.bonus,
+      user.userId,
+      ability,
+    );
   }
 
   @RequirePermissions({ action: 'delete', subject: 'payroll-entries' })

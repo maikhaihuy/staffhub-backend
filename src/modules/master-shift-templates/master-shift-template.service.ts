@@ -12,6 +12,7 @@ import { MasterShiftTemplateMapper } from './master-shift-template.mapper';
 import { masterShiftTemplateInclude } from './master-shift-template.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'master-shift-templates';
 
@@ -22,8 +23,10 @@ export class MasterShiftTemplatesService {
   async create(
     dto: CreateMasterShiftTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<MasterShiftTemplateResponseDto> {
     await this.ensureBranch(dto.branchId);
+    assertCanWrite(ability, 'create', SUBJECT, { branchId: dto.branchId });
     this.validateTimeRange(dto.startTime, dto.endTime);
 
     try {
@@ -81,9 +84,11 @@ export class MasterShiftTemplatesService {
 
   private async findExisting(
     id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
   ): Promise<MasterShiftTemplateResponseDto> {
-    const template = await this.prisma.masterShiftTemplate.findUnique({
-      where: { id },
+    const template = await this.prisma.masterShiftTemplate.findFirst({
+      where: inScope(id, ability, action, SUBJECT),
       include: masterShiftTemplateInclude,
     });
     if (!template)
@@ -95,9 +100,13 @@ export class MasterShiftTemplatesService {
     id: number,
     dto: UpdateMasterShiftTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<MasterShiftTemplateResponseDto> {
-    const existing = await this.findExisting(id);
-    if (dto.branchId) await this.ensureBranch(dto.branchId);
+    const existing = await this.findExisting(id, ability, 'update');
+    if (dto.branchId && dto.branchId !== existing.branchId) {
+      await this.ensureBranch(dto.branchId);
+      assertCanWrite(ability, 'update', SUBJECT, { branchId: dto.branchId });
+    }
     const startTime = dto.startTime ?? existing.startTime.toISOString();
     const endTime = dto.endTime ?? existing.endTime.toISOString();
     this.validateTimeRange(startTime, endTime);
@@ -120,8 +129,8 @@ export class MasterShiftTemplatesService {
     }
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    await this.findExisting(id, ability, 'delete');
     await this.prisma.masterShiftTemplate.delete({ where: { id } });
     return { message: 'Master shift template deleted successfully' };
   }

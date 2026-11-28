@@ -18,6 +18,11 @@ import { TaskMapper } from './task.mapper';
 import { taskCompletionInclude, taskInclude } from './task.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  assertCanWrite,
+  foundOr404,
+  inScope,
+} from '@modules/casl/scoped-write';
 
 const SUBJECT = 'tasks';
 
@@ -28,8 +33,10 @@ export class TasksService {
   async create(
     dto: CreateTaskDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<TaskResponseDto> {
-    await this.validateScope(dto);
+    const parent = await this.validateScope(dto);
+    assertCanWrite(ability, 'create', SUBJECT, parent);
     const task = await this.prisma.task.create({
       data: {
         taskTemplateId: dto.taskTemplateId,
@@ -92,9 +99,18 @@ export class TasksService {
     id: number,
     dto: UpdateTaskDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<TaskResponseDto> {
-    const existing = await this.findExisting(id);
-    await this.validateScope({
+    const existing = TaskMapper.toDto(
+      foundOr404(
+        await this.prisma.task.findFirst({
+          where: inScope(id, ability, 'update', SUBJECT),
+          include: taskInclude,
+        }),
+        'Task not found',
+      ),
+    );
+    const parent = await this.validateScope({
       taskTemplateId:
         dto.taskTemplateId ?? existing.taskTemplateId ?? undefined,
       masterShiftId: dto.masterShiftId ?? existing.masterShiftId ?? undefined,
@@ -102,6 +118,13 @@ export class TasksService {
       title: dto.title ?? existing.title,
       type: dto.type ?? existing.type,
     });
+    if (
+      (dto.masterShiftId !== undefined &&
+        dto.masterShiftId !== existing.masterShiftId) ||
+      (dto.subShiftId !== undefined && dto.subShiftId !== existing.subShiftId)
+    ) {
+      assertCanWrite(ability, 'update', SUBJECT, parent);
+    }
 
     const task = await this.prisma.task.update({
       where: { id },
@@ -155,8 +178,13 @@ export class TasksService {
     });
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    foundOr404(
+      await this.prisma.task.findFirst({
+        where: inScope(id, ability, 'delete', SUBJECT),
+      }),
+      'Task not found',
+    );
     await this.prisma.task.delete({ where: { id } });
     return { message: 'Task deleted successfully' };
   }
@@ -176,9 +204,13 @@ export class TasksService {
       }
       const subShift = await this.prisma.subShift.findUnique({
         where: { id: dto.subShiftId },
+        include: { masterShift: { select: { branchId: true } } },
       });
       if (!subShift) throw new NotFoundException('Sub shift not found');
-      return;
+      // Candidate shape for the Manager's branch condition (see seed.ts).
+      return {
+        subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
+      };
     }
 
     if (!dto.masterShiftId || dto.subShiftId) {
@@ -190,6 +222,7 @@ export class TasksService {
       where: { id: dto.masterShiftId },
     });
     if (!masterShift) throw new NotFoundException('Master shift not found');
+    return { masterShift: { branchId: masterShift.branchId } };
   }
 
   private async getEmployeeIdForUser(currentUserId: number) {
