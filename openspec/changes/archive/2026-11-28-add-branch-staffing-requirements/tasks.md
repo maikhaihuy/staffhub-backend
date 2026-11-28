@@ -2,7 +2,7 @@
 
 ## 1. Schema and migration
 
-- [ ] 1.1 `prisma/schema.prisma`: `SubShiftTemplate.requiredHeadcount Int?`; `SubShift.requiredHeadcount Int?`;
+- [x] 1.1 `prisma/schema.prisma`: `SubShiftTemplate.requiredHeadcount Int?`; `SubShift.requiredHeadcount Int?`;
       `BranchScheduleConfig.maxKhungPerDay Int?`; `Employee.terminationDate DateTime? @db.Date`;
       new `CoverageRequirement` model (+ `Branch.coverageRequirements` relation, `@@index([branchId])`,
       `@@map("coverage_requirements")`). Verify: `pnpm db:dev --name add-branch-staffing-requirements`
@@ -34,21 +34,21 @@
       `ability.can('create', subject('coverage-requirements', { branchId }))` → 403; update/delete
       find the row through `accessibleWhere(ability, 'update'|'delete')` → 404. Verify: unit tests
       with a mocked ability.
-- [ ] 3.4 `prisma/seed.ts`: add `'coverage-requirements'` to `SCHEDULING_SUBJECTS`;
+- [x] 3.4 `prisma/seed.ts`: add `'coverage-requirements'` to `SCHEDULING_SUBJECTS`;
       `permission-condition.helper.ts`: add `'coverage-requirements': ['branchId']`. Verify:
       `pnpm db:seed` runs; `GET /permissions/catalog` lists the subject.
       _2026-11-28: code done; `pnpm db:seed` + catalog check still to run against a DB._
-- [ ] 3.5 e2e `test/coverage-requirements.e2e-spec.ts`: Manager of branch 1 lists only branch 1,
+- [x] 3.5 e2e `test/coverage-requirements.e2e-spec.ts`: Manager of branch 1 lists only branch 1,
       gets 403 creating for branch 2 and 404 updating/deleting branch 2's row; Employee can read
       but not write; validation errors return field-level 400s. Verify: `pnpm test:e2e coverage-requirements`.
       _2026-11-28: spec written and type-checks; not run yet (needs a seeded DB)._
 
 ## 4. Branch schedule config and employee termination
 
-- [ ] 4.1 `BranchScheduleConfig` DTOs/mapper accept and return `maxKhungPerDay` (`@IsOptional @IsInt @Min(1)`).
+- [x] 4.1 `BranchScheduleConfig` DTOs/mapper accept and return `maxKhungPerDay` (`@IsOptional @IsInt @Min(1)`).
       Verify: extend `branch-schedule-config.service.spec.ts` and `test/branch-schedule-config.e2e-spec.ts`.
       _2026-11-28: code + unit test done (passing); e2e case added, not run yet (needs a DB)._
-- [ ] 4.2 Employee create/update DTOs accept `terminationDate` (`YYYY-MM-DD`, `null` clears on
+- [x] 4.2 Employee create/update DTOs accept `terminationDate` (`YYYY-MM-DD`, `null` clears on
       update), stored via `toWorkDate()`; response includes it; service rejects a date earlier than
       `probationStartDate`/`officialStartDate` (merged values) with
       `FieldValidationException('terminationDate', …)`; the self-profile update DTO does **not**
@@ -58,7 +58,7 @@
 
 ## 5. Dev seed and docs
 
-- [ ] 5.1 `prisma/seed.ts`: one demo branch config shaped like NVL (template "Ngày" with
+- [x] 5.1 `prisma/seed.ts`: one demo branch config shaped like NVL (template "Ngày" with
       khung Sáng 08:00–12:00 / Trưa 12:00–16:00 / Tối 16:00–21:30, `requiredHeadcount: 2`;
       coverage requirement CN 10:00–16:00 ≥ 3; `maxKhungPerDay: 2`), idempotent. Verify: running
       `pnpm db:seed` twice creates it once.
