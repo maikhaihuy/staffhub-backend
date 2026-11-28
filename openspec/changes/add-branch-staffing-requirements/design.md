@@ -4,7 +4,7 @@
 
 See `proposal.md` for motivation. Relevant current state (`develop` @ `d758d12`):
 
-- `MasterShiftTemplate` → `SubShiftTemplate` (`maxAssignments`, rendered by the frontend as an
+- `MasterShiftTemplate` (no weekday dimension) → `SubShiftTemplate` (`maxAssignments`, rendered by the frontend as an
   "Over capacity" ceiling) → `POST /master-shifts/generate` copies template values into a dated
   `MasterShift` / `SubShift` using `shift-time.helper.ts` (floating wall-clock convention).
 - Scheduling subjects with a direct `branchId` get the Manager grant
@@ -28,29 +28,22 @@ and response working unchanged.
 
 ## Decisions
 
-### D1. `daysOfWeek Int[]` on `MasterShiftTemplate`, `0` = Sunday
-Postgres `integer[]`, `@default([0,1,2,3,4,5,6])`, so existing rows apply to every day without a
-backfill. `0` = Sunday matches `Date#getUTCDay()`, which P2 will call on floating work dates.
-*Alternatives:* a bitmask `Int` (compact but unreadable in responses and SQL); a join table
-`MasterShiftTemplateWeekday` (normalised but heavy for 7 fixed values; nothing queries by weekday
-except P2's per-branch lookup over a handful of rows).
+### D1. Templates stay weekday-agnostic (no weekday on templates)
+One master shift template serves every day of a branch, as today. Considered and dropped with the
+user (2026-11-28): a weekday list per template, and one template per weekday. Cost accepted: Tân
+Tạo's fixed weekend differences (TT-04: T7 has no Tối, CN has no Chiều and a 9:00 Giữa) are
+corrected by the manager on each generated week in P2 (close a khung, adjust times) instead of
+being generated correctly. Revisit if that weekly correction proves tedious during the parallel run.
 
-### D2. One active template per weekday, checked in the service
-On create, update (any of `daysOfWeek`, `status`, `branchId`) and re-activation, load the branch's
-other `ACTIVE` templates and reject an intersection with `FieldValidationException('daysOfWeek', …)`
-naming the template and weekday. A DB exclusion constraint on array overlap would need a raw SQL
-migration (`EXCLUDE USING gist` + `btree_gist`) for a rule that only matters on rare admin edits;
-a race between two simultaneous template edits is acceptable at this scale.
-
-### D3. `requiredHeadcount` is a new nullable column; `maxAssignments` unchanged
+### D2. `requiredHeadcount` is a new nullable column; `maxAssignments` unchanged
 On `SubShiftTemplate` and `SubShift`, `Int?`, ≥ 1, `≤ maxAssignments` when both set (checked
 against the merged request + stored values on update). Generation copies it like
 `maxAssignments`. *Alternative rejected by the user:* reinterpreting `maxAssignments` as the
 minimum would silently flip the meaning of existing data and the frontend's "Over capacity" badge.
 
-### D4. `CoverageRequirement` as its own module
-Table `coverage_requirements`: `id`, `branchId` (FK, cascade), `daysOfWeek Int[]`,
-`startTime @db.Time`, `endTime @db.Time`, `minHeadcount Int`, `note String?`, audit columns,
+### D3. `CoverageRequirement` as its own module
+Table `coverage_requirements`: `id`, `branchId` (FK, cascade), `daysOfWeek Int[]` (`0` = Sunday … `6` = Saturday, matching
+`Date#getUTCDay()` on floating work dates), `startTime @db.Time`, `endTime @db.Time`, `minHeadcount Int`, `note String?`, audit columns,
 `@@index([branchId])`. Times are floating wall-clock values (same as templates); validation uses
 UTC components only. Module follows `src/modules/employees/` conventions (service/controller/
 mapper/types/dto). Writes are branch-checked properly from the start: `create` uses an
@@ -60,17 +53,17 @@ when out of scope (the project's not-found-for-out-of-scope convention).
 *Alternative rejected by the user:* splitting Sunday into extra khung (would make Sunday
 registration and scheduling differ from every other day).
 
-### D5. `maxKhungPerDay` on `BranchScheduleConfig`
+### D4. `maxKhungPerDay` on `BranchScheduleConfig`
 `Int?`, ≥ 1, `null` = no limit. It is branch policy, like the existing availability-window fields.
 
-### D6. `Employee.terminationDate` as a `@db.Date`
+### D5. `Employee.terminationDate` as a `@db.Date`
 `DateTime? @db.Date`, the first day not worked (QĐ-24 wording: "từ ngày đó trở đi"). Normalised
 with `toWorkDate()` from `shift-time.helper.ts` so `"2026-12-15"` is stored as that calendar date
 on any server timezone. Validated against `probationStartDate`/`officialStartDate` (merged request
 + stored values). No effect on the linked `User`: login stays as is; deactivation is a separate
 admin action. *Alternative rejected by the user:* per-branch end date on `EmployeeBranch`.
 
-### D7. Permissions
+### D6. Permissions
 Add `'coverage-requirements'` to `SCHEDULING_SUBJECTS` in `prisma/seed.ts` (Manager CRUD scoped by
 `branchId`, Employee read, Admin via `manage`/`all`) and `'coverage-requirements': ['branchId']`
 to `MANAGED_BRANCHES_SCOPABLE_SUBJECT_FIELDS`. Not an audited subject (same as other
@@ -78,10 +71,8 @@ template/config subjects).
 
 ## Risks / Trade-offs
 
-- [Existing branches already have several `ACTIVE` templates, which all default to every day and
-  therefore "overlap"] → the migration does not reject existing data; the check only runs on
-  writes. Before P2, a manager must set `daysOfWeek` or deactivate extra templates; P2 will fail
-  loudly (not guess) when a date matches more than one template.
+- [A branch may already have several `ACTIVE` templates] → nothing here depends on there being
+  one; P2's week generation takes the template to use as an explicit parameter.
 - [Writes to `master-shift-templates`, `sub-shift-templates`, `task-templates`, `master-shifts`,
   `sub-shifts`, `tasks`, `branch-schedule-configs` are not branch-checked: a Manager can edit
   another branch's rows by id] → out of scope here to keep this change reviewable; tracked as
@@ -92,8 +83,8 @@ template/config subjects).
 
 ## Migration Plan
 
-One Prisma migration, additive only: two nullable columns (`requiredHeadcount`), one defaulted
-array column (`daysOfWeek`), `maxKhungPerDay`, `terminationDate`, and the new table. Deploy with
+One Prisma migration, additive only: nullable columns `requiredHeadcount` (×2),
+`maxKhungPerDay`, `terminationDate`, and the new table. Deploy with
 `pnpm db:deploy`; re-run the seed (or insert the two `RolePermission` rows) on deployed databases
 so Manager/Employee get the `coverage-requirements` grants. Rollback: revert the migration — no
 existing column is altered.
