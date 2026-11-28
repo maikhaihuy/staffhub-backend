@@ -60,6 +60,12 @@ export class SubShiftResponseDto {
   @ApiPropertyOptional()
   maxAssignments?: number | null;
 
+  @ApiPropertyOptional({
+    description: 'Minimum number of people the khung needs (định mức)',
+    nullable: true,
+  })
+  requiredHeadcount?: number | null;
+
   @ApiProperty({ enum: ShiftStatus })
   status!: ShiftStatus;
 

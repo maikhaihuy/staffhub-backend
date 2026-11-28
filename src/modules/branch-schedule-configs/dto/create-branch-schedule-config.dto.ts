@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Min,
 } from 'class-validator';
 
 export class CreateBranchScheduleConfigDto {
@@ -32,6 +33,18 @@ export class CreateBranchScheduleConfigDto {
   @IsOptional()
   @IsInt()
   scheduleGenerationDay?: number;
+
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    example: 2,
+    description:
+      'Most sub shifts (khung) one employee may be assigned per work date at this branch; null = no limit',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxKhungPerDay?: number | null;
 
   @ApiProperty({ required: false })
   @IsOptional()

@@ -12,6 +12,10 @@ import { SubShiftTemplateMapper } from './sub-shift-template.mapper';
 import { subShiftTemplateInclude } from './sub-shift-template.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  assertHeadcountWithinCeiling,
+  mergeNullable,
+} from '@common/helpers/staffing.helper';
 
 const SUBJECT = 'sub-shift-templates';
 
@@ -28,6 +32,7 @@ export class SubShiftTemplatesService {
       dto.masterShiftTemplateId,
     );
     this.validateTimeRange(dto.startTime, dto.endTime);
+    assertHeadcountWithinCeiling(dto.requiredHeadcount, dto.maxAssignments);
 
     const template = await this.prisma.subShiftTemplate.create({
       data: {
@@ -38,6 +43,7 @@ export class SubShiftTemplatesService {
         startTime: new Date(dto.startTime),
         endTime: new Date(dto.endTime),
         maxAssignments: dto.maxAssignments,
+        requiredHeadcount: dto.requiredHeadcount,
         sortOrder: dto.sortOrder ?? 0,
         status: dto.status ?? ShiftStatus.ACTIVE,
         note: dto.note,
@@ -108,6 +114,10 @@ export class SubShiftTemplatesService {
     const startTime = dto.startTime ?? existing.startTime.toISOString();
     const endTime = dto.endTime ?? existing.endTime.toISOString();
     this.validateTimeRange(startTime, endTime);
+    assertHeadcountWithinCeiling(
+      mergeNullable(dto.requiredHeadcount, existing.requiredHeadcount),
+      mergeNullable(dto.maxAssignments, existing.maxAssignments),
+    );
 
     const template = await this.prisma.subShiftTemplate.update({
       where: { id },

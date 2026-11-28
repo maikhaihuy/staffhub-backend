@@ -194,6 +194,52 @@ describe('SubShiftsService', () => {
     });
   });
 
+  describe('requiredHeadcount', () => {
+    const dto = {
+      masterShiftId: 1,
+      title: 'Tối',
+      type: SubShiftType.MAIN,
+      startTime: '2026-11-30T16:00:00.000Z',
+      endTime: '2026-11-30T21:30:00.000Z',
+    };
+
+    it('stores the headcount on create', async () => {
+      prisma.masterShift.findUnique.mockResolvedValue(masterShift);
+      prisma.subShift.create.mockResolvedValue({
+        ...subShift,
+        requiredHeadcount: 2,
+      });
+      const result = await service.create({ ...dto, requiredHeadcount: 2 }, 1);
+      expect(prisma.subShift.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ requiredHeadcount: 2 }),
+        }),
+      );
+      expect(result.requiredHeadcount).toBe(2);
+    });
+
+    it('rejects a headcount above maxAssignments on create', async () => {
+      prisma.masterShift.findUnique.mockResolvedValue(masterShift);
+      await expect(
+        service.create({ ...dto, requiredHeadcount: 3, maxAssignments: 2 }, 1),
+      ).rejects.toMatchObject({
+        response: { errors: { requiredHeadcount: expect.any(Array) } },
+      });
+    });
+
+    it('checks the merged values on update', async () => {
+      prisma.subShift.findUnique.mockResolvedValue({
+        ...subShift,
+        maxAssignments: 1,
+      });
+      prisma.masterShift.findUnique.mockResolvedValue(masterShift);
+      await expect(
+        service.update(1, { requiredHeadcount: 2 }, 1),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.subShift.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('remove', () => {
     it('throws NotFound when the sub shift does not exist', async () => {
       prisma.subShift.findUnique.mockResolvedValue(null);

@@ -40,6 +40,16 @@ export class CreateSubShiftTemplateDto {
   @IsPositive()
   maxAssignments?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Minimum number of people the khung needs (định mức). Warnings fire below it; maxAssignments is the ceiling.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  requiredHeadcount?: number | null;
+
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @IsInt()

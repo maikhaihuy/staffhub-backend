@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 StaffHub backend (`staffhub-backend`) is a NestJS 11 + Prisma REST API for employee shift scheduling, task assignment, time tracking, and payroll. Auth is phone number + password (primary) with Zalo OAuth as a secondary, optional identity link for staffhub-frontend — there is no separate Zalo Mini App consumer; Zalo login has no primary role anywhere in this system — plus a JWT access/refresh pair; authorization is a CASL-based permission system layered over a `Role`/`Permission`/`RolePermission` data model (see below).
 
-**Docs note**: `AGENTS.md` covers the same ground as this file for non-Claude agents and is kept in sync — update both together. The project skills under `.claude/skills/` (`crud-generation`, `database-lifecycle`, `nestjs-prisma-expert`, `schema-review`, `test-writing`) match the current schema (`Int` autoincrement IDs, hard deletes). If any doc ever contradicts `prisma/schema.prisma` or the actual `src/` code, the code wins.
+**Docs note**: this file is the single source of agent guidance for this repo (`AGENTS.md` was removed to avoid dual-file drift). Project-level plans live in the sibling repo `staffhub-docs`. The project skills under `.claude/skills/` (`crud-generation`, `database-lifecycle`, `nestjs-prisma-expert`, `schema-review`, `test-writing`) match the current schema (`Int` autoincrement IDs, hard deletes). If any doc ever contradicts `prisma/schema.prisma` or the actual `src/` code, the code wins.
 
 ## Commands
 
@@ -84,7 +84,8 @@ Branch
  ├─ MasterShiftTemplate  ──generates──▶ MasterShift (per workDate)
  │     └─ SubShiftTemplate ──────────▶      └─ SubShift
  │           └─ TaskTemplate ────────▶            └─ Task ─▶ TaskCompletion
- ├─ BranchScheduleConfig (per-branch scheduling rules)
+ ├─ BranchScheduleConfig (per-branch scheduling rules, incl. maxKhungPerDay)
+ ├─ CoverageRequirement (min concurrent headcount for a weekday time window)
  └─ ManagerBranch (which User manages this branch — distinct from EmployeeBranch)
 
 User ──UserRole──▶ Role (many-to-many; a User always holds ≥1 Role)
@@ -99,6 +100,9 @@ Employee ──Availability (registers interest in a SubShift)
 - `SubShiftType`: `MAIN` vs `SUPPORT`. `TaskType`: `SHARED_MANDATORY` / `SHARED_OPTIONAL` / `DEDICATED` — tasks can attach to a template, a master shift, or a sub-shift depending on scope.
 - Every mutable model carries `createdAt/createdBy/updatedAt/updatedBy` audit columns (`Int` user IDs) — **no soft deletes**; `.delete()` is a real Prisma delete, and services catch `Prisma.PrismaClientKnownRequestError` codes `P2002` (unique conflict → `BadRequestException`) and `P2025` (not found → `NotFoundException`) rather than pre-checking existence in most write paths.
 - `Employee.userId` is nullable — an employee record can exist before it's linked to a login-capable `User`.
+- **Staffing requirements**: `SubShiftTemplate.requiredHeadcount` / `SubShift.requiredHeadcount` is the *minimum* people a khung needs (định mức; copied by generation); `maxAssignments` is the optional *ceiling* (`requiredHeadcount ≤ maxAssignments` when both set — `src/common/helpers/staffing.helper.ts`). `CoverageRequirement` covers rules that cross khung boundaries (e.g. Sunday 10:00–16:00 ≥ 3); `daysOfWeek` uses `0` = Sunday … `6` = Saturday. One master shift template serves every day of a branch — templates have no weekday dimension. These values are stored/validated only; scheduling warnings use them later.
+- **Shift times are floating wall-clock times** (shop-local Asia/Ho_Chi_Minh in the UTC components of a `Date`). Combine/compare them only through `src/common/helpers/shift-time.helper.ts` (UTC getters/setters), never `setHours`/`getHours`.
+- `Employee.terminationDate` (`@db.Date`) is the first day the employee no longer works; it may not precede `probationStartDate`/`officialStartDate`. It changes nothing else (user account, assignments, payroll stay).
 - `ManagerBranch` (`userId`, `branchId`) records which branches a `User` manages — independent of `EmployeeBranch` (where an employee works). Backs the `$managedBranches` permission condition token; see the Authorization section above.
 
 ### File uploads (`src/modules/uploads/`)

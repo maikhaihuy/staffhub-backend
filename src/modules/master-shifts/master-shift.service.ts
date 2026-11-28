@@ -108,6 +108,7 @@ export class MasterShiftsService {
                 subTemplate.endTime,
               ),
               maxAssignments: subTemplate.maxAssignments,
+              requiredHeadcount: subTemplate.requiredHeadcount,
               status: ShiftStatus.ACTIVE,
               createdBy: currentUserId,
               updatedBy: currentUserId,

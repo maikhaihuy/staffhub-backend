@@ -2,7 +2,10 @@ import { SubShiftResponseDto } from './dto/sub-shift-response.dto';
 import { SubShiftWithRelations } from './sub-shift.types';
 
 export class SubShiftMapper {
-  static toDto(subShift: SubShiftWithRelations): SubShiftResponseDto {
+  static toDto(
+    this: void,
+    subShift: SubShiftWithRelations,
+  ): SubShiftResponseDto {
     return {
       id: subShift.id,
       masterShiftId: subShift.masterShiftId,
@@ -12,6 +15,7 @@ export class SubShiftMapper {
       startTime: subShift.startTime,
       endTime: subShift.endTime,
       maxAssignments: subShift.maxAssignments,
+      requiredHeadcount: subShift.requiredHeadcount,
       status: subShift.status,
       note: subShift.note,
       masterShift: subShift.masterShift,

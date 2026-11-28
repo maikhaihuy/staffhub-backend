@@ -13,6 +13,7 @@ export class BranchScheduleConfigMapper {
       availabilityOpenDaysBefore: config.availabilityOpenDaysBefore,
       availabilityCloseHoursBefore: config.availabilityCloseHoursBefore,
       scheduleGenerationDay: config.scheduleGenerationDay,
+      maxKhungPerDay: config.maxKhungPerDay,
       note: config.note,
       createdAt: config.createdAt,
       createdBy: config.createdBy,

@@ -1,3 +1,5 @@
+import { FieldValidationException } from '@common/exceptions/field-validation.exception';
+
 /**
  * Shift time convention ("floating wall-clock").
  *
@@ -51,4 +53,32 @@ export function combineWorkDateAndTime(workDate: Date, time: Date): Date {
       time.getUTCMilliseconds(),
     ),
   );
+}
+
+/**
+ * Validate and normalize an employee termination date (first day not worked).
+ * `undefined` = not provided, `null` = cleared. Throws a field error when it
+ * falls before the probation or official start date (calendar-day compare).
+ */
+export function resolveTerminationDate(
+  terminationDate: string | null | undefined,
+  probationStartDate: string | Date | null | undefined,
+  officialStartDate: string | Date | null | undefined,
+): Date | null | undefined {
+  if (terminationDate === undefined || terminationDate === null) {
+    return terminationDate;
+  }
+  const value = toWorkDate(terminationDate);
+  for (const [field, start] of [
+    ['probationStartDate', probationStartDate],
+    ['officialStartDate', officialStartDate],
+  ] as const) {
+    if (start != null && value < toWorkDate(start)) {
+      throw new FieldValidationException(
+        'terminationDate',
+        `terminationDate must not be earlier than ${field}`,
+      );
+    }
+  }
+  return value;
 }

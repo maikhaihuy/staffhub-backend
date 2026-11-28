@@ -120,6 +120,21 @@ describe('BranchScheduleConfig (e2e)', () => {
     expect(res.body.scheduleGenerationDay).toBe(20);
   });
 
+  it('sets and validates maxKhungPerDay', async () => {
+    const res = await request(app.getHttpServer())
+      .patch(`/branch-schedule-configs/${configId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ maxKhungPerDay: 2 })
+      .expect(200);
+    expect(res.body.maxKhungPerDay).toBe(2);
+
+    await request(app.getHttpServer())
+      .patch(`/branch-schedule-configs/${configId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ maxKhungPerDay: 0 })
+      .expect(400);
+  });
+
   it('deletes the config', async () => {
     await request(app.getHttpServer())
       .delete(`/branch-schedule-configs/${configId}`)

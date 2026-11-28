@@ -28,6 +28,12 @@ export class EmployeeDto {
   @ApiProperty()
   officialStartDate?: Date | null;
 
+  @ApiProperty({
+    nullable: true,
+    description: 'First day the employee no longer works',
+  })
+  terminationDate?: Date | null;
+
   @ApiProperty()
   createdAt!: Date;
 
@@ -68,4 +74,7 @@ export class EmployeeLiteDto {
 
   @ApiProperty({ required: false })
   officialStartDate?: Date | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  terminationDate?: Date | null;
 }

@@ -296,6 +296,90 @@ describe('EmployeesService', () => {
     });
   });
 
+  describe('terminationDate', () => {
+    it('stores a termination date as a calendar date and returns it', async () => {
+      prismaService.employee.findUnique.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.update.mockResolvedValue({
+        ...employeeRow,
+        terminationDate: new Date('2026-12-15T00:00:00.000Z'),
+      });
+
+      const result = await service.update(
+        1,
+        { terminationDate: '2026-12-15' },
+        1,
+      );
+
+      expect(prismaService.employee.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            terminationDate: new Date('2026-12-15T00:00:00.000Z'),
+          }),
+        }),
+      );
+      expect(result.terminationDate).toEqual(
+        new Date('2026-12-15T00:00:00.000Z'),
+      );
+    });
+
+    it('rejects a termination date before the stored official start date', async () => {
+      prismaService.employee.findUnique.mockResolvedValueOnce({
+        ...employeeRow,
+        officialStartDate: new Date('2026-10-12T00:00:00.000Z'),
+      });
+
+      await expect(
+        service.update(1, { terminationDate: '2026-10-01' }, 1),
+      ).rejects.toMatchObject({
+        response: { errors: { terminationDate: expect.any(Array) } },
+      });
+      expect(prismaService.employee.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects moving the start date after a stored termination date', async () => {
+      prismaService.employee.findUnique.mockResolvedValueOnce({
+        ...employeeRow,
+        terminationDate: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      await expect(
+        service.update(1, { probationStartDate: '2026-11-15' }, 1),
+      ).rejects.toBeInstanceOf(FieldValidationException);
+    });
+
+    it('clears the termination date with null', async () => {
+      prismaService.employee.findUnique.mockResolvedValueOnce({
+        ...employeeRow,
+        terminationDate: new Date('2026-12-15T00:00:00.000Z'),
+      });
+      prismaService.employee.update.mockResolvedValue({
+        ...employeeRow,
+        terminationDate: null,
+      });
+
+      await service.update(1, { terminationDate: null }, 1);
+
+      expect(prismaService.employee.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ terminationDate: null }),
+        }),
+      );
+    });
+
+    it('leaves the stored termination date untouched when not sent', async () => {
+      prismaService.employee.findUnique.mockResolvedValueOnce(employeeRow);
+      prismaService.employee.update.mockResolvedValue(employeeRow);
+
+      await service.update(1, { fullName: 'Jane' }, 1);
+
+      expect(prismaService.employee.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ terminationDate: undefined }),
+        }),
+      );
+    });
+  });
+
   describe('remove', () => {
     it('throws NotFound when the employee does not exist (P2025)', async () => {
       prismaService.employee.delete.mockRejectedValue(

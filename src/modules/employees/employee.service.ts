@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FieldValidationException } from '@common/exceptions/field-validation.exception';
 import { uniqueConstraintFields } from '@common/helpers/prisma-errors.helper';
+import { resolveTerminationDate } from '@common/helpers/shift-time.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
@@ -39,7 +40,13 @@ export class EmployeesService {
     createEmployeeDto: CreateEmployeeDto,
     currentUserId: number,
   ): Promise<EmployeeCreatedResponseDto> {
-    const { branchIds, primaryBranchId, ...employeeData } = createEmployeeDto;
+    const { branchIds, primaryBranchId, terminationDate, ...employeeData } =
+      createEmployeeDto;
+    const terminationDateValue = resolveTerminationDate(
+      terminationDate,
+      employeeData.probationStartDate,
+      employeeData.officialStartDate,
+    );
 
     // Verify branches if provided
     if (branchIds && branchIds.length > 0) {
@@ -134,6 +141,7 @@ export class EmployeesService {
         const createdEmployee = await tx.employee.create({
           data: {
             ...employeeData,
+            terminationDate: terminationDateValue ?? undefined,
             userId: user.id,
             createdBy: currentUserId,
             updatedBy: currentUserId,
@@ -216,7 +224,7 @@ export class EmployeesService {
     updateEmployeeDto: UpdateEmployeeDto,
     currentUserId: number,
   ): Promise<EmployeeResponseDto> {
-    const { branchIds, ...employeeData } = updateEmployeeDto;
+    const { branchIds, terminationDate, ...employeeData } = updateEmployeeDto;
 
     // Verify employee exists
     const existingEmployee = await this.prisma.employee.findUnique({
@@ -225,6 +233,16 @@ export class EmployeesService {
     if (!existingEmployee) {
       throw new NotFoundException(`User with ID ${id} not found.`);
     }
+
+    // Validate against the merged (request + stored) dates; `undefined` keeps
+    // the stored termination date, `null` clears it.
+    const terminationDateValue = resolveTerminationDate(
+      terminationDate === undefined
+        ? existingEmployee.terminationDate?.toISOString()
+        : terminationDate,
+      employeeData.probationStartDate ?? existingEmployee.probationStartDate,
+      employeeData.officialStartDate ?? existingEmployee.officialStartDate,
+    );
 
     // If updating phone number, check it's not already taken
     if (
@@ -247,6 +265,8 @@ export class EmployeesService {
         where: { id },
         data: {
           ...employeeData,
+          terminationDate:
+            terminationDate === undefined ? undefined : terminationDateValue,
           updatedBy: currentUserId,
           employeeBranches: branchIds
             ? {
