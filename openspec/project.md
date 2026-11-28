@@ -15,9 +15,9 @@ replacement employee, and have hours converted into payroll entries.
   deletes (no soft-delete column)
 - **Auth**: Passport (`jwt`, `local` strategies), `@nestjs/jwt`. Password login
   (phone number + password) is the primary path for the `staffhub-frontend`
-  web dashboard, per `make-password-login-primary`; Zalo Mini App OAuth is a
-  secondary, optional identity link (`POST /auth/link/zalo`), and stays
-  primary only for the separate, not-yet-started Zalo Mini App repo.
+  web app (its only client), per `make-password-login-primary`; Zalo OAuth is a
+  secondary, optional identity link (`POST /auth/link/zalo`). There is no Zalo
+  Mini App client (retired 2026-08-30).
 - **Validation**: `class-validator` / `class-transformer` via a global
   `ValidationPipe` (whitelist, transform, forbidNonWhitelisted)
 - **Docs**: `@nestjs/swagger`, served at `/docs`; OpenAPI JSON/types can be
@@ -108,16 +108,16 @@ closed per-rule, not per-request) rather than throwing. See
 - **Zalo login** (`POST /auth/login/zalo`, secondary/optional): verifies a
   Zalo access token server-side and links a `ZaloIdentity` to a pre-existing
   `User` matched by phone number. Zalo users are never auto-created — the
-  phone number must already belong to a `User`. Stays primary only for the
-  separate, not-yet-started Zalo Mini App.
+  phone number must already belong to a `User`.
 - **Zalo linking** (`POST /auth/link/zalo`, authenticated): lets an
   already-authenticated User attach a `ZaloIdentity` to their own account
   independent of how they logged in.
 - **Dev login**: bypasses Zalo and password for local/frontend development,
   gated by an env flag + shared secret header, and hard-disabled when
   `NODE_ENV=production`.
-- **Password login** exists on `User` but is being phased out in favor of
-  Zalo; password-reset flows are deprecated.
+- **Password login** (`POST /auth/login`, phone number + password) is the
+  primary path; forgot/reset-password (`POST /auth/forgot-password`,
+  `POST /auth/reset-password`) are supported.
 - Access + refresh JWT pair; refresh tokens are persisted hashed (rotation +
   revocation, per-session `source`/`device`/`ipAddress` tracking).
 
@@ -147,7 +147,8 @@ Key business rules:
   `Assignment` is unique per `(employeeId, subShiftId)`; it may optionally
   reference the `Availability` it was created from.
 - `Employee.userId` is nullable — an employee record can exist before it's
-  linked to a login-capable `User` (e.g. onboarding before first Zalo login).
+  linked to a login-capable `User` (employees created before auto-provisioning
+  have `userId: null` and are not backfilled).
 - Every mutable model carries `createdAt/createdBy/updatedAt/updatedBy`
   (`Int` user IDs) audit columns. There is no soft delete — `.delete()` is a
   real row delete.
@@ -217,3 +218,9 @@ and multi-role support landed in `2026-08-26-rbac-multi-role-managed-branches`,
 but this file was never resynced afterward even though it's fed into every
 `/opsx:propose` run. Corrected above; re-check this file after future
 archived changes touching auth/authorization.
+
+## Related repos and project docs
+
+- `staffhub-frontend` — the only client (web app for Admin, Manager and Staff).
+- `staffhub-docs` — project-level plans, decisions and roadmap (start with its `CLAUDE.md`).
+  There is no Zalo Mini App repo; that plan was retired on 2026-08-30.

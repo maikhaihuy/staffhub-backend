@@ -1,5 +1,13 @@
 schema: spec-driven
 
+context: |
+  Project-level plans, decisions (D1-D4) and roadmap live in the sibling repo
+  `staffhub-docs` (start with its CLAUDE.md and README.md). Current focus: replacing the
+  manager Google Sheets (see staffhub-docs/plans/2026-11-28-manager-sheet-parity.md).
+  Re-check any brief from staffhub-docs against this repo's code before proposing.
+  Cross-repo convention: shift times are floating shop-local (Asia/Ho_Chi_Minh) wall-clock
+  times stored in the UTC components of a timestamp (08:00 -> ...T08:00:00.000Z).
+
 # Project context (optional)
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.
