@@ -12,6 +12,10 @@ import { MasterShiftMapper } from './master-shift.mapper';
 import { masterShiftInclude } from './master-shift.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  combineWorkDateAndTime,
+  toWorkDate,
+} from '@common/helpers/shift-time.helper';
 
 const SUBJECT = 'master-shifts';
 
@@ -68,15 +72,9 @@ export class MasterShiftsService {
     if (!template)
       throw new NotFoundException('Master shift template not found');
 
-    const workDateValue = new Date(workDate);
-    const startTime = this.combineDateAndTemplateTime(
-      workDateValue,
-      template.startTime,
-    );
-    const endTime = this.combineDateAndTemplateTime(
-      workDateValue,
-      template.endTime,
-    );
+    const workDateValue = toWorkDate(workDate);
+    const startTime = combineWorkDateAndTime(workDateValue, template.startTime);
+    const endTime = combineWorkDateAndTime(workDateValue, template.endTime);
 
     return this.prisma.$transaction(async (tx) => {
       const masterShift = await tx.masterShift.create({
@@ -101,11 +99,11 @@ export class MasterShiftsService {
               subShiftTemplateId: subTemplate.id,
               title: subTemplate.name,
               type: subTemplate.type,
-              startTime: this.combineDateAndTemplateTime(
+              startTime: combineWorkDateAndTime(
                 workDateValue,
                 subTemplate.startTime,
               ),
-              endTime: this.combineDateAndTemplateTime(
+              endTime: combineWorkDateAndTime(
                 workDateValue,
                 subTemplate.endTime,
               ),
@@ -276,17 +274,6 @@ export class MasterShiftsService {
     if (new Date(startTime) >= new Date(endTime)) {
       throw new BadRequestException('Start time must be before end time');
     }
-  }
-
-  private combineDateAndTemplateTime(date: Date, templateTime: Date) {
-    const combined = new Date(date);
-    combined.setHours(
-      templateTime.getHours(),
-      templateTime.getMinutes(),
-      templateTime.getSeconds(),
-      templateTime.getMilliseconds(),
-    );
-    return combined;
   }
 
   private handleKnownError(error: unknown) {
