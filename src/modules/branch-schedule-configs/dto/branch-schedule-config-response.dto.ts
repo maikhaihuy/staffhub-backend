@@ -19,6 +19,13 @@ export class BranchScheduleConfigResponseDto {
   @ApiProperty({ nullable: true })
   scheduleGenerationDay!: number | null;
 
+  @ApiProperty({
+    nullable: true,
+    description:
+      'Most sub shifts (khung) one employee may be assigned per work date; null = no limit',
+  })
+  maxKhungPerDay!: number | null;
+
   @ApiProperty({ nullable: true })
   note!: string | null;
 

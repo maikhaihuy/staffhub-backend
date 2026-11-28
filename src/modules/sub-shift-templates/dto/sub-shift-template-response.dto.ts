@@ -45,6 +45,12 @@ export class SubShiftTemplateResponseDto {
   @ApiPropertyOptional()
   maxAssignments?: number | null;
 
+  @ApiPropertyOptional({
+    description: 'Minimum number of people the khung needs (định mức)',
+    nullable: true,
+  })
+  requiredHeadcount?: number | null;
+
   @ApiProperty()
   sortOrder!: number;
 

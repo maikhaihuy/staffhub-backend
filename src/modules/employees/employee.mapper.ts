@@ -19,6 +19,7 @@ export class EmployeeMapper {
       address: employee.address,
       probationStartDate: employee.probationStartDate,
       officialStartDate: employee.officialStartDate,
+      terminationDate: employee.terminationDate,
       createdAt: employee.createdAt,
       createdBy: employee.createdBy,
       updatedAt: employee.updatedAt,
@@ -36,6 +37,7 @@ export class EmployeeMapper {
       address: employee.address,
       probationStartDate: employee.probationStartDate,
       officialStartDate: employee.officialStartDate,
+      terminationDate: employee.terminationDate,
     };
   }
 

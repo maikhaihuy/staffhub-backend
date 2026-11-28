@@ -247,6 +247,7 @@ model Branch {
   subShiftTemplates    SubShiftTemplate[]
   taskTemplates        TaskTemplate[]
   masterShifts         MasterShift[]
+  coverageRequirements CoverageRequirement[]
 
   createdAt DateTime @default(now())
   createdBy Int
@@ -266,6 +267,8 @@ model Employee {
   address            String?
   probationStartDate DateTime?
   officialStartDate  DateTime?
+  // First day the employee no longer works (QĐ-24); null = still employed.
+  terminationDate    DateTime? @db.Date
 
   userId Int?  @unique // ⚠️ cho phép null lúc đầu, sau đó sẽ gán khi nhân viên được tạo
   user   User? @relation(fields: [userId], references: [id])
@@ -349,6 +352,8 @@ model BranchScheduleConfig {
   availabilityOpenDaysBefore   Int?
   availabilityCloseHoursBefore Int?
   scheduleGenerationDay        Int?
+  // Most sub shifts (khung) one employee may be assigned per work date; null = no limit.
+  maxKhungPerDay               Int?
   note                         String?
 
   createdAt DateTime @default(now())
@@ -357,6 +362,29 @@ model BranchScheduleConfig {
   updatedBy Int
 
   @@map("branch_schedule_configs")
+}
+
+// Minimum concurrent headcount for a wall-clock time window on given weekdays
+// (e.g. Sunday 10:00-16:00 needs 3 people), independent of khung boundaries.
+// Times follow the floating wall-clock convention (shift-time.helper.ts).
+model CoverageRequirement {
+  id           Int      @id @default(autoincrement())
+  branchId     Int
+  branch       Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  // 0 = Sunday ... 6 = Saturday (Date#getUTCDay on floating work dates)
+  daysOfWeek   Int[]
+  startTime    DateTime @db.Time
+  endTime      DateTime @db.Time
+  minHeadcount Int
+  note         String?
+
+  createdAt DateTime @default(now())
+  createdBy Int
+  updatedAt DateTime @updatedAt
+  updatedBy Int
+
+  @@index([branchId])
+  @@map("coverage_requirements")
 }
 
 model MasterShiftTemplate {
@@ -394,6 +422,8 @@ model SubShiftTemplate {
   startTime             DateTime            @db.Time
   endTime               DateTime            @db.Time
   maxAssignments        Int?
+  // Minimum people the khung needs (định mức); maxAssignments stays the ceiling.
+  requiredHeadcount     Int?
   sortOrder             Int                 @default(0)
   status                ShiftStatus         @default(ACTIVE)
   note                  String?
@@ -476,6 +506,7 @@ model SubShift {
   startTime          DateTime
   endTime            DateTime
   maxAssignments     Int?
+  requiredHeadcount  Int?
   status             ShiftStatus       @default(ACTIVE)
   note               String?
 

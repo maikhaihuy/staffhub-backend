@@ -12,6 +12,10 @@ import { SubShiftMapper } from './sub-shift.mapper';
 import { subShiftInclude } from './sub-shift.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  assertHeadcountWithinCeiling,
+  mergeNullable,
+} from '@common/helpers/staffing.helper';
 
 const SUBJECT = 'sub-shifts';
 
@@ -28,6 +32,7 @@ export class SubShiftsService {
       dto.subShiftTemplateId,
     );
     this.validateTimeRange(dto.startTime, dto.endTime);
+    assertHeadcountWithinCeiling(dto.requiredHeadcount, dto.maxAssignments);
 
     const subShift = await this.prisma.subShift.create({
       data: {
@@ -38,6 +43,7 @@ export class SubShiftsService {
         startTime: new Date(dto.startTime),
         endTime: new Date(dto.endTime),
         maxAssignments: dto.maxAssignments,
+        requiredHeadcount: dto.requiredHeadcount,
         status: dto.status ?? ShiftStatus.ACTIVE,
         note: dto.note,
         createdBy: currentUserId,
@@ -97,6 +103,10 @@ export class SubShiftsService {
     this.validateTimeRange(
       dto.startTime ?? existing.startTime.toISOString(),
       dto.endTime ?? existing.endTime.toISOString(),
+    );
+    assertHeadcountWithinCeiling(
+      mergeNullable(dto.requiredHeadcount, existing.requiredHeadcount),
+      mergeNullable(dto.maxAssignments, existing.maxAssignments),
     );
 
     const subShift = await this.prisma.subShift.update({

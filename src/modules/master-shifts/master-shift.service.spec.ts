@@ -246,6 +246,7 @@ describe('MasterShiftsService', () => {
             startTime: new Date('1970-01-01T16:00:00Z'),
             endTime: new Date('1970-01-01T21:30:00Z'),
             maxAssignments: 2,
+            requiredHeadcount: 2,
           },
         ],
         taskTemplates: [],
@@ -270,6 +271,7 @@ describe('MasterShiftsService', () => {
           data: expect.objectContaining({
             startTime: new Date('2026-11-30T16:00:00.000Z'),
             endTime: new Date('2026-11-30T21:30:00.000Z'),
+            requiredHeadcount: 2,
           }),
         }),
       );

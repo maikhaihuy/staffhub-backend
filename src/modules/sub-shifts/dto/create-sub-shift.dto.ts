@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Min,
 } from 'class-validator';
 
 export class CreateSubShiftDto {
@@ -39,6 +40,16 @@ export class CreateSubShiftDto {
   @IsInt()
   @IsPositive()
   maxAssignments?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Minimum number of people the khung needs (định mức). Warnings fire below it; maxAssignments is the ceiling.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  requiredHeadcount?: number | null;
 
   @ApiPropertyOptional({ enum: ShiftStatus, default: ShiftStatus.ACTIVE })
   @IsOptional()

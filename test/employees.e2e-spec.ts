@@ -144,6 +144,28 @@ describe('Employees (e2e)', () => {
     ]);
   });
 
+  it('records and clears a termination date', async () => {
+    const set = await request(app.getHttpServer())
+      .patch(`/employees/${employeeId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ terminationDate: '2026-12-15' })
+      .expect(200);
+    expect(set.body.terminationDate).toBe('2026-12-15T00:00:00.000Z');
+
+    await request(app.getHttpServer())
+      .patch(`/employees/${employeeId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ terminationDate: '15/12/2026' })
+      .expect(400);
+
+    const cleared = await request(app.getHttpServer())
+      .patch(`/employees/${employeeId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ terminationDate: null })
+      .expect(200);
+    expect(cleared.body.terminationDate).toBeNull();
+  });
+
   it('returns 404 updating a non-existent employee', async () => {
     await request(app.getHttpServer())
       .patch('/employees/999999')

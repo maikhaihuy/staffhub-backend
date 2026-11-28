@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient, SubShiftType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
@@ -98,6 +98,7 @@ async function main() {
       'employees',
       'employee-hourly-rates',
       'branch-schedule-configs',
+      'coverage-requirements',
     ].flatMap((subject) => [
       { action: 'create', subject, description: `Create ${subject}` },
       { action: 'read', subject, description: `Read ${subject}` },
@@ -301,6 +302,8 @@ async function main() {
     'tasks',
     // Per-branch scheduling config: Manager manages it, Employee reads it.
     'branch-schedule-configs',
+    // Per-branch time-window headcount rules (e.g. Sunday 10-16 needs 3).
+    'coverage-requirements',
   ];
   // Scheduling subjects that carry a direct `branchId` field — the ones
   // Manager's grant below scopes to `$managedBranches` via a simple
@@ -336,7 +339,9 @@ async function main() {
   // single relation chain covers both: subShiftId -> SubShift.masterShiftId
   // -> MasterShift.branchId.
   const SUBSHIFT_LINKED_MANAGED_BRANCH_CONDITION = {
-    subShift: { is: { masterShift: { is: { branchId: { in: '$managedBranches' } } } } },
+    subShift: {
+      is: { masterShift: { is: { branchId: { in: '$managedBranches' } } } },
+    },
   };
   // `assignments` and `availability` are granted explicitly in managerGrants
   // below (branch-scoped via SUBSHIFT_LINKED_MANAGED_BRANCH_CONDITION), so
@@ -715,6 +720,13 @@ async function main() {
     },
   });
 
+  // Demo staffing config on the DEV branch, shaped like NVL (Google Sheets
+  // `Khung`/`Quy tắc` tabs): one all-day template with three khung of
+  // định mức 2, Sunday 10:00-16:00 needs 3 people, max 2 khung per employee
+  // per day. Dev-only sample — real branch data comes from the sheet import.
+  // Times follow the floating wall-clock convention (UTC components).
+  await seedDevStaffingConfig(devBranch.id, SYSTEM_USER_ID);
+
   // The SETTINGS/dev users above are upserted with explicit ids
   // (SYSTEM_USER_ID/DEV_USER_ID), which never advances Postgres's identity
   // sequence for `users.id` (only inserts using the column default do).
@@ -730,6 +742,101 @@ async function main() {
   console.log(
     `Dev login employee: employeeId=${devEmployee.id}, phone=${DEV_EMPLOYEE_PHONE}, email=${DEV_EMPLOYEE_EMAIL}`,
   );
+}
+
+const wallClock = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+
+async function seedDevStaffingConfig(branchId: number, systemUserId: number) {
+  await prisma.branchScheduleConfig.upsert({
+    where: { branchId },
+    update: { maxKhungPerDay: 2, updatedBy: systemUserId },
+    create: {
+      branchId,
+      allowCustomAvailabilityTime: true,
+      maxKhungPerDay: 2,
+      createdBy: systemUserId,
+      updatedBy: systemUserId,
+    },
+  });
+
+  const template = await prisma.masterShiftTemplate.upsert({
+    where: { branchId_name: { branchId, name: 'Ngày' } },
+    update: {
+      startTime: wallClock('08:00'),
+      endTime: wallClock('21:30'),
+      updatedBy: systemUserId,
+    },
+    create: {
+      branchId,
+      name: 'Ngày',
+      startTime: wallClock('08:00'),
+      endTime: wallClock('21:30'),
+      createdBy: systemUserId,
+      updatedBy: systemUserId,
+    },
+  });
+
+  const khung = [
+    { name: 'Sáng', start: '08:00', end: '12:00', sortOrder: 0 },
+    { name: 'Trưa', start: '12:00', end: '16:00', sortOrder: 1 },
+    { name: 'Tối', start: '16:00', end: '21:30', sortOrder: 2 },
+  ];
+  for (const k of khung) {
+    const data = {
+      type: SubShiftType.MAIN,
+      startTime: wallClock(k.start),
+      endTime: wallClock(k.end),
+      requiredHeadcount: 2,
+      sortOrder: k.sortOrder,
+      updatedBy: systemUserId,
+    };
+    const existing = await prisma.subShiftTemplate.findFirst({
+      where: { masterShiftTemplateId: template.id, name: k.name },
+    });
+    if (existing) {
+      await prisma.subShiftTemplate.update({
+        where: { id: existing.id },
+        data,
+      });
+    } else {
+      await prisma.subShiftTemplate.create({
+        data: {
+          ...data,
+          branchId,
+          masterShiftTemplateId: template.id,
+          name: k.name,
+          createdBy: systemUserId,
+        },
+      });
+    }
+  }
+
+  const SUNDAY_PEAK_NOTE = 'seed: Sunday peak (CN 10-16 cần 3 người)';
+  const peak = {
+    daysOfWeek: [0],
+    startTime: wallClock('10:00'),
+    endTime: wallClock('16:00'),
+    minHeadcount: 3,
+    updatedBy: systemUserId,
+  };
+  const existingPeak = await prisma.coverageRequirement.findFirst({
+    where: { branchId, note: SUNDAY_PEAK_NOTE },
+  });
+  if (existingPeak) {
+    await prisma.coverageRequirement.update({
+      where: { id: existingPeak.id },
+      data: peak,
+    });
+  } else {
+    await prisma.coverageRequirement.create({
+      data: {
+        ...peak,
+        branchId,
+        note: SUNDAY_PEAK_NOTE,
+        createdBy: systemUserId,
+      },
+    });
+  }
 }
 
 main()

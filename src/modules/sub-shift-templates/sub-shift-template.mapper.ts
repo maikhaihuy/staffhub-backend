@@ -3,6 +3,7 @@ import { SubShiftTemplateWithRelations } from './sub-shift-template.types';
 
 export class SubShiftTemplateMapper {
   static toDto(
+    this: void,
     template: SubShiftTemplateWithRelations,
   ): SubShiftTemplateResponseDto {
     return {
@@ -14,6 +15,7 @@ export class SubShiftTemplateMapper {
       startTime: template.startTime,
       endTime: template.endTime,
       maxAssignments: template.maxAssignments,
+      requiredHeadcount: template.requiredHeadcount,
       sortOrder: template.sortOrder,
       status: template.status,
       note: template.note,

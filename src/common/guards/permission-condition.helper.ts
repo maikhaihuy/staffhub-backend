@@ -135,6 +135,7 @@ export const MANAGED_BRANCHES_SCOPABLE_SUBJECT_FIELDS: Record<
   string[]
 > = {
   'branch-schedule-configs': ['branchId'],
+  'coverage-requirements': ['branchId'],
   'master-shift-templates': ['branchId'],
   'sub-shift-templates': ['branchId'],
   'task-templates': ['branchId'],

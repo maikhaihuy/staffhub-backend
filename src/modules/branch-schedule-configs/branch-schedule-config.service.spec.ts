@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { BranchScheduleConfigService } from './branch-schedule-config.service';
@@ -107,6 +108,20 @@ describe('BranchScheduleConfigService', () => {
     });
     const result = await service.update(1, { scheduleGenerationDay: 1 }, 1);
     expect(result.scheduleGenerationDay).toBe(1);
+  });
+
+  it('stores and returns maxKhungPerDay', async () => {
+    prisma.branchScheduleConfig.update.mockResolvedValue({
+      ...config,
+      maxKhungPerDay: 2,
+    });
+    const result = await service.update(1, { maxKhungPerDay: 2 }, 1);
+    expect(prisma.branchScheduleConfig.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ maxKhungPerDay: 2 }),
+      }),
+    );
+    expect(result.maxKhungPerDay).toBe(2);
   });
 
   it('throws NotFound updating a missing config (P2025)', async () => {

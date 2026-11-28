@@ -6,6 +6,7 @@ import {
   IsOptional,
   ArrayNotEmpty,
   IsInt,
+  Matches,
 } from 'class-validator';
 
 export class CreateEmployeeDto {
@@ -45,6 +46,19 @@ export class CreateEmployeeDto {
   @ApiProperty({ example: '2023-06-01', required: false })
   @IsOptional()
   officialStartDate?: string;
+
+  @ApiProperty({
+    example: '2026-12-15',
+    required: false,
+    nullable: true,
+    description:
+      'First day the employee no longer works (YYYY-MM-DD). null clears it on update.',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'terminationDate must be a date in YYYY-MM-DD format',
+  })
+  terminationDate?: string | null;
 
   @ApiProperty({
     type: [Number],

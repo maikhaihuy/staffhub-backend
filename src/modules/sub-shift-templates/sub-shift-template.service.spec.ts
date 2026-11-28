@@ -202,6 +202,70 @@ describe('SubShiftTemplatesService', () => {
     });
   });
 
+  describe('requiredHeadcount', () => {
+    const dto = {
+      branchId: 1,
+      masterShiftTemplateId: 10,
+      name: 'Sáng',
+      type: SubShiftType.MAIN,
+      startTime: '1970-01-01T08:00:00.000Z',
+      endTime: '1970-01-01T12:00:00.000Z',
+    };
+
+    it('stores and returns the headcount on create', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
+      prisma.subShiftTemplate.create.mockResolvedValue({
+        ...template,
+        requiredHeadcount: 2,
+      });
+      const result = await service.create({ ...dto, requiredHeadcount: 2 }, 1);
+      expect(prisma.subShiftTemplate.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ requiredHeadcount: 2 }),
+        }),
+      );
+      expect(result.requiredHeadcount).toBe(2);
+      expect(result.maxAssignments).toBeNull();
+    });
+
+    it('rejects a headcount above maxAssignments on create', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
+      await expect(
+        service.create({ ...dto, requiredHeadcount: 3, maxAssignments: 2 }, 1),
+      ).rejects.toMatchObject({
+        response: { errors: { requiredHeadcount: expect.any(Array) } },
+      });
+      expect(prisma.subShiftTemplate.create).not.toHaveBeenCalled();
+    });
+
+    it('checks the merged values on update (stored ceiling, new headcount)', async () => {
+      prisma.subShiftTemplate.findUnique.mockResolvedValue({
+        ...template,
+        maxAssignments: 2,
+      });
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
+      await expect(
+        service.update(1, { requiredHeadcount: 3 }, 1),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.subShiftTemplate.update).not.toHaveBeenCalled();
+    });
+
+    it('allows clearing the ceiling while keeping the headcount', async () => {
+      prisma.subShiftTemplate.findUnique.mockResolvedValue({
+        ...template,
+        maxAssignments: 2,
+        requiredHeadcount: 2,
+      });
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
+      prisma.subShiftTemplate.update.mockResolvedValue({
+        ...template,
+        requiredHeadcount: 3,
+      });
+      await service.update(1, { maxAssignments: 3, requiredHeadcount: 3 }, 1);
+      expect(prisma.subShiftTemplate.update).toHaveBeenCalled();
+    });
+  });
+
   describe('remove', () => {
     it('throws NotFound when the template does not exist', async () => {
       prisma.subShiftTemplate.findUnique.mockResolvedValue(null);
