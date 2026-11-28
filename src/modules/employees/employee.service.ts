@@ -21,6 +21,7 @@ import {
 import { EmployeeHourlyRatesMapper } from '@modules/employee-hourly-rates/employee-hourly-rates.mapper';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 import { PasswordService } from '@common/services/password.service';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 
@@ -39,9 +40,11 @@ export class EmployeesService {
   async create(
     createEmployeeDto: CreateEmployeeDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<EmployeeCreatedResponseDto> {
     const { branchIds, primaryBranchId, terminationDate, ...employeeData } =
       createEmployeeDto;
+    this.assertCanAssignBranches(ability, 'create', branchIds);
     const terminationDateValue = resolveTerminationDate(
       terminationDate,
       employeeData.probationStartDate,
@@ -223,15 +226,22 @@ export class EmployeesService {
     id: number,
     updateEmployeeDto: UpdateEmployeeDto,
     currentUserId: number,
+    // `null` only for the self-service route (PATCH /employees/me), which is
+    // scoped by the route itself; every admin/manager caller passes its ability.
+    ability: AppAbility | null,
   ): Promise<EmployeeResponseDto> {
     const { branchIds, terminationDate, ...employeeData } = updateEmployeeDto;
 
-    // Verify employee exists
-    const existingEmployee = await this.prisma.employee.findUnique({
-      where: { id },
+    // Verify employee exists (and, for admin/manager callers, is in scope —
+    // out of scope is reported as not found).
+    const existingEmployee = await this.prisma.employee.findFirst({
+      where: ability ? inScope(id, ability, 'update', SUBJECT) : { id },
     });
     if (!existingEmployee) {
       throw new NotFoundException(`User with ID ${id} not found.`);
+    }
+    if (ability && branchIds) {
+      this.assertCanAssignBranches(ability, 'update', branchIds);
     }
 
     // Validate against the merged (request + stored) dates; `undefined` keeps
@@ -400,6 +410,27 @@ export class EmployeesService {
         );
       }
       throw error;
+    }
+  }
+
+  /**
+   * A Manager may only put employees in branches they manage — every branch
+   * in `branchIds`, not just one (stricter than the read condition, which
+   * only needs one shared branch). Admin passes via `manage`/`all`.
+   */
+  private assertCanAssignBranches(
+    ability: AppAbility,
+    action: 'create' | 'update',
+    branchIds: number[] | undefined,
+  ) {
+    for (const branchId of branchIds ?? []) {
+      assertCanWrite(
+        ability,
+        action,
+        SUBJECT,
+        { employeeBranches: [{ branchId }] },
+        'You can only assign employees to branches you manage',
+      );
     }
   }
 }

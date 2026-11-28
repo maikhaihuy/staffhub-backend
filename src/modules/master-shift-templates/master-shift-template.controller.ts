@@ -31,8 +31,9 @@ export class MasterShiftTemplatesController {
   create(
     @Body() dto: CreateMasterShiftTemplateDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'read', subject: 'master-shift-templates' })
@@ -63,13 +64,17 @@ export class MasterShiftTemplatesController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateMasterShiftTemplateDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'master-shift-templates' })
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.remove(id, ability);
   }
 }

@@ -35,8 +35,9 @@ export class BranchScheduleConfigsController {
   async create(
     @Body() dto: CreateBranchScheduleConfigDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<BranchScheduleConfigResponseDto> {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'read', subject: 'branch-schedule-configs' })
@@ -84,8 +85,9 @@ export class BranchScheduleConfigsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateBranchScheduleConfigDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<BranchScheduleConfigResponseDto> {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'branch-schedule-configs' })
@@ -94,7 +96,10 @@ export class BranchScheduleConfigsController {
   @ApiOperation({ summary: 'Delete a branch schedule config' })
   @ApiResponse({ status: 204 })
   @ApiResponse({ status: 404, description: 'Config not found' })
-  async remove(@Param('id', ParseIntPipe) id: number): Promise<void> {
-    await this.service.remove(id);
+  async remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CaslAbility() ability: AppAbility,
+  ): Promise<void> {
+    await this.service.remove(id, ability);
   }
 }

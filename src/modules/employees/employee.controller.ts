@@ -49,10 +49,12 @@ export class EmployeesController {
   async create(
     @Body() createEmployeeDto: CreateEmployeeDto,
     @AuthenticatedUser() currentUser: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<EmployeeCreatedResponseDto> {
     return await this.employeesService.create(
       createEmployeeDto,
       currentUser.userId,
+      ability,
     );
   }
 
@@ -109,10 +111,13 @@ export class EmployeesController {
     if (!currentUser.employeeId) {
       throw new ForbiddenException('User must be associated with an employee');
     }
+    // Self-service: the route itself scopes the write to the caller's own
+    // employee and a 3-field DTO, so no managed-branch check applies (null).
     return await this.employeesService.update(
       currentUser.employeeId,
       dto,
       currentUser.userId,
+      null,
     );
   }
 
@@ -130,11 +135,13 @@ export class EmployeesController {
     @Param('id') id: string,
     @Body() updateEmployeeDto: UpdateEmployeeDto,
     @AuthenticatedUser() currentUser: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<EmployeeResponseDto> {
     return await this.employeesService.update(
       +id,
       updateEmployeeDto,
       currentUser.userId,
+      ability,
     );
   }
 

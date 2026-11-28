@@ -10,6 +10,9 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'tasks' }],
 });
@@ -61,7 +64,10 @@ describe('TasksService', () => {
 
   describe('create', () => {
     it('creates a dedicated task once its sub shift is validated', async () => {
-      (prisma.subShift as any).findUnique.mockResolvedValue({ id: 2 });
+      (prisma.subShift as any).findUnique.mockResolvedValue({
+        id: 2,
+        masterShift: { branchId: 1 },
+      });
       (prisma.task as any).create.mockResolvedValue({
         id: 10,
         taskTemplateId: null,
@@ -91,6 +97,7 @@ describe('TasksService', () => {
           type: TaskType.DEDICATED,
         } as any,
         99,
+        adminAbility,
       );
 
       expect(result.id).toBe(10);
@@ -151,7 +158,7 @@ describe('TasksService', () => {
 
   describe('update', () => {
     it('re-validates scope against the merged dto before updating', async () => {
-      (prisma.task as any).findUnique.mockResolvedValue({
+      (prisma.task as any).findFirst.mockResolvedValue({
         id: 10,
         taskTemplateId: null,
         masterShiftId: 1,
@@ -172,7 +179,10 @@ describe('TasksService', () => {
         updatedAt: new Date(),
         updatedBy: 99,
       });
-      (prisma.masterShift as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.masterShift as any).findUnique.mockResolvedValue({
+        id: 1,
+        branchId: 1,
+      });
       (prisma.task as any).update.mockResolvedValue({
         id: 10,
         taskTemplateId: null,
@@ -199,6 +209,7 @@ describe('TasksService', () => {
         10,
         { title: 'Open shop (updated)' } as any,
         99,
+        adminAbility,
       );
 
       expect(result.title).toBe('Open shop (updated)');
@@ -295,7 +306,7 @@ describe('TasksService', () => {
 
   describe('remove', () => {
     it('deletes the task after confirming it exists', async () => {
-      (prisma.task as any).findUnique.mockResolvedValue({
+      (prisma.task as any).findFirst.mockResolvedValue({
         id: 10,
         taskTemplateId: null,
         masterShiftId: null,
@@ -317,12 +328,72 @@ describe('TasksService', () => {
         updatedBy: 99,
       });
 
-      const result = await service.remove(10);
+      const result = await service.remove(10, adminAbility);
 
       expect(result).toEqual({ message: 'Task deleted successfully' });
       expect((prisma.task as any).delete).toHaveBeenCalledWith({
         where: { id: 10 },
       });
+    });
+  });
+  describe('managed-branch write scope', () => {
+    const managerOfBranch1 = caslAbilityFactory.createForUser({
+      permissions: ['create', 'read', 'update', 'delete'].map((action) => ({
+        action,
+        subject: 'tasks',
+        condition: {
+          OR: [
+            { masterShift: { is: { branchId: { in: '$managedBranches' } } } },
+            {
+              subShift: {
+                is: {
+                  masterShift: { is: { branchId: { in: '$managedBranches' } } },
+                },
+              },
+            },
+          ],
+        },
+      })) as unknown as { action: string; subject: string }[],
+      managedBranches: [1],
+    });
+
+    it('403s creating a shared task on a master shift of an unmanaged branch', async () => {
+      (prisma.masterShift as any).findUnique.mockResolvedValue({
+        id: 5,
+        branchId: 2,
+      });
+      await expect(
+        service.create(
+          { masterShiftId: 5, title: 'Open', type: TaskType.SHARED_MANDATORY },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect((prisma.task as any).create).not.toHaveBeenCalled();
+    });
+
+    it('403s creating a dedicated task on a sub shift of an unmanaged branch', async () => {
+      (prisma.subShift as any).findUnique.mockResolvedValue({
+        id: 6,
+        masterShift: { branchId: 2 },
+      });
+      await expect(
+        service.create(
+          { subShiftId: 6, title: 'Clean', type: TaskType.DEDICATED },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('404s updating or deleting a task outside scope', async () => {
+      (prisma.task as any).findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(1, { title: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(1, managerOfBranch1)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
   });
 });

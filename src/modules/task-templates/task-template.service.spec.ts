@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { TaskType } from '@prisma/client';
 import { TaskTemplatesService } from './task-template.service';
 import { PrismaService } from '@modules/prisma/prisma.service';
@@ -10,6 +14,19 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const managerOfBranch1 = caslAbilityFactory.createForUser({
+  permissions: [
+    ...['create', 'read', 'update', 'delete'].map((action) => ({
+      action,
+      subject: 'task-templates',
+      condition: { branchId: { in: '$managedBranches' } },
+    })),
+  ],
+  managedBranches: [1],
+});
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'task-templates' }],
 });
@@ -87,6 +104,7 @@ describe('TaskTemplatesService', () => {
           type: TaskType.SHARED_MANDATORY,
         },
         1,
+        adminAbility,
       );
       expect(result.id).toBe(1);
     });
@@ -102,6 +120,7 @@ describe('TaskTemplatesService', () => {
             type: TaskType.SHARED_MANDATORY,
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -120,6 +139,7 @@ describe('TaskTemplatesService', () => {
             type: TaskType.SHARED_MANDATORY,
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -143,6 +163,7 @@ describe('TaskTemplatesService', () => {
           type: TaskType.DEDICATED,
         },
         1,
+        adminAbility,
       );
       expect(result.id).toBe(1);
     });
@@ -158,6 +179,7 @@ describe('TaskTemplatesService', () => {
             type: TaskType.DEDICATED,
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -176,6 +198,7 @@ describe('TaskTemplatesService', () => {
             type: TaskType.DEDICATED,
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -225,14 +248,14 @@ describe('TaskTemplatesService', () => {
 
   describe('update', () => {
     it('throws NotFound when the template does not exist', async () => {
-      prisma.taskTemplate.findUnique.mockResolvedValue(null);
+      prisma.taskTemplate.findFirst.mockResolvedValue(null);
       await expect(
-        service.update(99, { title: 'Close shop' }, 1),
+        service.update(99, { title: 'Close shop' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('re-validates scope against the merged dto before updating', async () => {
-      prisma.taskTemplate.findUnique.mockResolvedValue(template);
+      prisma.taskTemplate.findFirst.mockResolvedValue(template);
       prisma.masterShiftTemplate.findUnique.mockResolvedValue({
         id: 10,
         branchId: 1,
@@ -241,22 +264,59 @@ describe('TaskTemplatesService', () => {
         ...template,
         title: 'Close shop',
       });
-      const result = await service.update(1, { title: 'Close shop' }, 1);
+      const result = await service.update(
+        1,
+        { title: 'Close shop' },
+        1,
+        adminAbility,
+      );
       expect(result.title).toBe('Close shop');
+    });
+  });
+
+  describe('managed-branch write scope', () => {
+    it('403s creating for an unmanaged branch', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue({
+        id: 20,
+        branchId: 2,
+      });
+      await expect(
+        service.create(
+          {
+            branchId: 2,
+            masterShiftTemplateId: 20,
+            title: 'Open shop',
+            type: TaskType.SHARED_MANDATORY,
+          },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.taskTemplate.create).not.toHaveBeenCalled();
+    });
+
+    it('404s updating or deleting outside scope', async () => {
+      prisma.taskTemplate.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(1, { title: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(1, managerOfBranch1)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
   });
 
   describe('remove', () => {
     it('throws NotFound when the template does not exist', async () => {
-      prisma.taskTemplate.findUnique.mockResolvedValue(null);
-      await expect(service.remove(99)).rejects.toBeInstanceOf(
+      prisma.taskTemplate.findFirst.mockResolvedValue(null);
+      await expect(service.remove(99, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
 
     it('deletes a task template', async () => {
-      prisma.taskTemplate.findUnique.mockResolvedValue(template);
-      const result = await service.remove(1);
+      prisma.taskTemplate.findFirst.mockResolvedValue(template);
+      const result = await service.remove(1, adminAbility);
       expect(prisma.taskTemplate.delete).toHaveBeenCalledWith({
         where: { id: 1 },
       });

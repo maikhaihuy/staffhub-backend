@@ -5,7 +5,7 @@ import {
 import { TaskCompletionWithRelations, TaskWithRelations } from './task.types';
 
 export class TaskMapper {
-  static toDto(task: TaskWithRelations): TaskResponseDto {
+  static toDto(this: void, task: TaskWithRelations): TaskResponseDto {
     return {
       id: task.id,
       taskTemplateId: task.taskTemplateId,

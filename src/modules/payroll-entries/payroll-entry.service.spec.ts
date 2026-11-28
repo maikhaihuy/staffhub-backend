@@ -223,14 +223,46 @@ describe('PayrollEntryService row-scoping', () => {
 describe('PayrollEntryService.updateBonus', () => {
   let auditLogsService: { record: jest.Mock };
   let prisma: {
-    payrollEntry: { findUnique: jest.Mock; update: jest.Mock };
+    payrollEntry: { findFirst: jest.Mock; update: jest.Mock };
   };
   let service: PayrollEntryService;
+  const factory = new CaslAbilityFactory({
+    warn: jest.fn(),
+  } as unknown as LoggerService);
+  const adminAbility = factory.createForUser({
+    permissions: [{ action: 'manage', subject: 'all' }],
+  });
+  const managerOfBranch1 = factory.createForUser({
+    permissions: [
+      {
+        action: 'update',
+        subject: 'payroll-entries',
+        condition: {
+          timeLog: {
+            is: {
+              assignment: {
+                is: {
+                  subShift: {
+                    is: {
+                      masterShift: {
+                        is: { branchId: { in: '$managedBranches' } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+    managedBranches: [1],
+  });
 
   beforeEach(() => {
     prisma = {
       payrollEntry: {
-        findUnique: jest.fn(),
+        findFirst: jest.fn(),
         update: jest.fn(),
       },
     };
@@ -242,11 +274,11 @@ describe('PayrollEntryService.updateBonus', () => {
   });
 
   it('throws NotFound when the entry does not exist', async () => {
-    prisma.payrollEntry.findUnique.mockResolvedValue(null);
+    prisma.payrollEntry.findFirst.mockResolvedValue(null);
 
-    await expect(service.updateBonus(1, 50, 7)).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
+    await expect(
+      service.updateBonus(1, 50, 7, adminAbility),
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.payrollEntry.update).not.toHaveBeenCalled();
   });
 
@@ -271,10 +303,10 @@ describe('PayrollEntryService.updateBonus', () => {
       updatedAt: new Date(),
       updatedBy: 7,
     };
-    prisma.payrollEntry.findUnique.mockResolvedValue(before);
+    prisma.payrollEntry.findFirst.mockResolvedValue(before);
     prisma.payrollEntry.update.mockResolvedValue(after);
 
-    const result = await service.updateBonus(1, 50, 7);
+    const result = await service.updateBonus(1, 50, 7, adminAbility);
 
     expect(prisma.payrollEntry.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -294,6 +326,16 @@ describe('PayrollEntryService.updateBonus', () => {
         after,
       }),
     );
+  });
+  it('looks the entry up within the manager scope and 404s outside it', async () => {
+    prisma.payrollEntry.findFirst.mockResolvedValue(null);
+    await expect(
+      service.updateBonus(1, 50, 7, managerOfBranch1),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const where = prisma.payrollEntry.findFirst.mock.calls[0][0].where;
+    expect(where.id).toBe(1);
+    expect(JSON.stringify(where.AND)).toContain('"branchId":{"in":[1]}');
+    expect(prisma.payrollEntry.update).not.toHaveBeenCalled();
   });
 });
 

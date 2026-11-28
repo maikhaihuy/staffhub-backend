@@ -12,6 +12,11 @@ import { branchScheduleConfigInclude } from './branch-schedule-config.types';
 import { BranchScheduleConfigMapper } from './branch-schedule-config.mapper';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  assertCanWrite,
+  foundOr404,
+  inScope,
+} from '@modules/casl/scoped-write';
 
 const SUBJECT = 'branch-schedule-configs';
 
@@ -22,7 +27,9 @@ export class BranchScheduleConfigService {
   async create(
     dto: CreateBranchScheduleConfigDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<BranchScheduleConfigResponseDto> {
+    assertCanWrite(ability, 'create', SUBJECT, { branchId: dto.branchId });
     try {
       const config = await this.prisma.branchScheduleConfig.create({
         data: {
@@ -99,7 +106,9 @@ export class BranchScheduleConfigService {
     id: number,
     dto: UpdateBranchScheduleConfigDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<BranchScheduleConfigResponseDto> {
+    await this.findInScope(id, ability, 'update');
     try {
       const config = await this.prisma.branchScheduleConfig.update({
         where: { id },
@@ -120,7 +129,8 @@ export class BranchScheduleConfigService {
     }
   }
 
-  async remove(id: number): Promise<void> {
+  async remove(id: number, ability: AppAbility): Promise<void> {
+    await this.findInScope(id, ability, 'delete');
     try {
       await this.prisma.branchScheduleConfig.delete({ where: { id } });
     } catch (error) {
@@ -134,5 +144,18 @@ export class BranchScheduleConfigService {
       }
       throw error;
     }
+  }
+
+  private async findInScope(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ) {
+    return foundOr404(
+      await this.prisma.branchScheduleConfig.findFirst({
+        where: inScope(id, ability, action, SUBJECT),
+      }),
+      `Branch schedule config with ID ${id} not found.`,
+    );
   }
 }

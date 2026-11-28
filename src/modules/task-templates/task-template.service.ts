@@ -12,6 +12,7 @@ import { TaskTemplateMapper } from './task-template.mapper';
 import { taskTemplateInclude } from './task-template.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'task-templates';
 
@@ -22,8 +23,10 @@ export class TaskTemplatesService {
   async create(
     dto: CreateTaskTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<TaskTemplateResponseDto> {
     await this.validateScope(dto);
+    assertCanWrite(ability, 'create', SUBJECT, { branchId: dto.branchId });
     const template = await this.prisma.taskTemplate.create({
       data: {
         branchId: dto.branchId,
@@ -73,9 +76,13 @@ export class TaskTemplatesService {
     return TaskTemplateMapper.toDto(template);
   }
 
-  private async findExisting(id: number): Promise<TaskTemplateResponseDto> {
-    const template = await this.prisma.taskTemplate.findUnique({
-      where: { id },
+  private async findExisting(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ): Promise<TaskTemplateResponseDto> {
+    const template = await this.prisma.taskTemplate.findFirst({
+      where: inScope(id, ability, action, SUBJECT),
       include: taskTemplateInclude,
     });
     if (!template) throw new NotFoundException('Task template not found');
@@ -86,8 +93,9 @@ export class TaskTemplatesService {
     id: number,
     dto: UpdateTaskTemplateDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<TaskTemplateResponseDto> {
-    const existing = await this.findExisting(id);
+    const existing = await this.findExisting(id, ability, 'update');
     await this.validateScope({
       branchId: dto.branchId ?? existing.branchId,
       masterShiftTemplateId:
@@ -99,6 +107,9 @@ export class TaskTemplatesService {
       type: dto.type ?? existing.type,
       title: dto.title ?? existing.title,
     });
+    if (dto.branchId && dto.branchId !== existing.branchId) {
+      assertCanWrite(ability, 'update', SUBJECT, { branchId: dto.branchId });
+    }
 
     const template = await this.prisma.taskTemplate.update({
       where: { id },
@@ -108,8 +119,8 @@ export class TaskTemplatesService {
     return TaskTemplateMapper.toDto(template);
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    await this.findExisting(id, ability, 'delete');
     await this.prisma.taskTemplate.delete({ where: { id } });
     return { message: 'Task template deleted successfully' };
   }

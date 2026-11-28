@@ -32,8 +32,9 @@ export class AssignmentsController {
   create(
     @Body() dto: CreateAssignmentDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'read', subject: 'assignments' })
@@ -65,8 +66,9 @@ export class AssignmentsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateAssignmentDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'check-in', subject: 'assignments' })
@@ -98,7 +100,8 @@ export class AssignmentsController {
   remove(
     @Param('id', ParseIntPipe) id: number,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.remove(id, user.userId);
+    return this.service.remove(id, user.userId, ability);
   }
 }

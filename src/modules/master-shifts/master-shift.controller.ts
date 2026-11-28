@@ -30,8 +30,9 @@ export class MasterShiftsController {
   create(
     @Body() dto: CreateMasterShiftDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'generate', subject: 'master-shifts' })
@@ -43,11 +44,13 @@ export class MasterShiftsController {
     @Body('masterShiftTemplateId', ParseIntPipe) masterShiftTemplateId: number,
     @Body('workDate') workDate: string,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
     return this.service.generateFromTemplate(
       masterShiftTemplateId,
       workDate,
       user.userId,
+      ability,
     );
   }
 
@@ -82,13 +85,17 @@ export class MasterShiftsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateMasterShiftDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'master-shifts' })
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.remove(id, ability);
   }
 }

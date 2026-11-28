@@ -12,6 +12,7 @@ import { SubShiftMapper } from './sub-shift.mapper';
 import { subShiftInclude } from './sub-shift.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 import {
   assertHeadcountWithinCeiling,
   mergeNullable,
@@ -26,11 +27,15 @@ export class SubShiftsService {
   async create(
     dto: CreateSubShiftDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<SubShiftResponseDto> {
-    await this.ensureMasterAndTemplate(
+    const masterShift = await this.ensureMasterAndTemplate(
       dto.masterShiftId,
       dto.subShiftTemplateId,
     );
+    assertCanWrite(ability, 'create', SUBJECT, {
+      masterShift: { branchId: masterShift.branchId },
+    });
     this.validateTimeRange(dto.startTime, dto.endTime);
     assertHeadcountWithinCeiling(dto.requiredHeadcount, dto.maxAssignments);
 
@@ -81,9 +86,13 @@ export class SubShiftsService {
     return SubShiftMapper.toDto(subShift);
   }
 
-  private async findExisting(id: number): Promise<SubShiftResponseDto> {
-    const subShift = await this.prisma.subShift.findUnique({
-      where: { id },
+  private async findExisting(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ): Promise<SubShiftResponseDto> {
+    const subShift = await this.prisma.subShift.findFirst({
+      where: inScope(id, ability, action, SUBJECT),
       include: subShiftInclude,
     });
     if (!subShift) throw new NotFoundException('Sub shift not found');
@@ -94,12 +103,18 @@ export class SubShiftsService {
     id: number,
     dto: UpdateSubShiftDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<SubShiftResponseDto> {
-    const existing = await this.findExisting(id);
-    await this.ensureMasterAndTemplate(
+    const existing = await this.findExisting(id, ability, 'update');
+    const masterShift = await this.ensureMasterAndTemplate(
       dto.masterShiftId ?? existing.masterShiftId,
       dto.subShiftTemplateId ?? existing.subShiftTemplateId ?? undefined,
     );
+    if (masterShift.id !== existing.masterShiftId) {
+      assertCanWrite(ability, 'update', SUBJECT, {
+        masterShift: { branchId: masterShift.branchId },
+      });
+    }
     this.validateTimeRange(
       dto.startTime ?? existing.startTime.toISOString(),
       dto.endTime ?? existing.endTime.toISOString(),
@@ -122,8 +137,8 @@ export class SubShiftsService {
     return SubShiftMapper.toDto(subShift);
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    await this.findExisting(id, ability, 'delete');
     await this.prisma.subShift.delete({ where: { id } });
     return { message: 'Sub shift deleted successfully' };
   }
@@ -136,7 +151,7 @@ export class SubShiftsService {
       where: { id: masterShiftId },
     });
     if (!masterShift) throw new NotFoundException('Master shift not found');
-    if (!subShiftTemplateId) return;
+    if (!subShiftTemplateId) return masterShift;
 
     const template = await this.prisma.subShiftTemplate.findUnique({
       where: { id: subShiftTemplateId },
@@ -147,6 +162,7 @@ export class SubShiftsService {
         'Sub shift template branch must match master shift branch',
       );
     }
+    return masterShift;
   }
 
   private validateTimeRange(startTime: string, endTime: string) {

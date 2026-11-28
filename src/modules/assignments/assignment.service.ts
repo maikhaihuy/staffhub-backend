@@ -22,6 +22,11 @@ import { AssignmentMapper } from './assignment.mapper';
 import { subject } from '@casl/ability';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import {
+  assertCanWrite,
+  foundOr404,
+  inScope,
+} from '@modules/casl/scoped-write';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 
 const SUBJECT = 'assignments';
@@ -33,8 +38,15 @@ export class AssignmentsService {
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  async create(dto: CreateAssignmentDto, currentUserId: number) {
-    await this.validateCreate(dto);
+  async create(
+    dto: CreateAssignmentDto,
+    currentUserId: number,
+    ability: AppAbility,
+  ) {
+    const subShift = await this.validateCreate(dto);
+    assertCanWrite(ability, 'create', SUBJECT, {
+      subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
+    });
 
     try {
       const assignment = await this.prisma.$transaction(async (tx) => {
@@ -120,14 +132,27 @@ export class AssignmentsService {
     return AssignmentMapper.toDto(assignment);
   }
 
-  async update(id: number, dto: UpdateAssignmentDto, currentUserId: number) {
-    const existing = await this.findOne(id);
-    await this.validateCreate({
+  async update(
+    id: number,
+    dto: UpdateAssignmentDto,
+    currentUserId: number,
+    ability: AppAbility,
+  ) {
+    const existing = await this.findInScope(id, ability, 'update');
+    const subShift = await this.validateCreate({
       employeeId: dto.employeeId ?? existing.employeeId,
       subShiftId: dto.subShiftId ?? existing.subShiftId,
       availabilityId:
         dto.availabilityId ?? existing.availabilityId ?? undefined,
     });
+    if (
+      dto.subShiftId !== undefined &&
+      dto.subShiftId !== existing.subShiftId
+    ) {
+      assertCanWrite(ability, 'update', SUBJECT, {
+        subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
+      });
+    }
 
     const updated = await this.prisma.assignment.update({
       where: { id },
@@ -151,8 +176,8 @@ export class AssignmentsService {
     return AssignmentMapper.toDto(updated);
   }
 
-  async remove(id: number, currentUserId: number) {
-    const existing = await this.findOne(id);
+  async remove(id: number, currentUserId: number, ability: AppAbility) {
+    const existing = await this.findInScope(id, ability, 'delete');
     await this.prisma.assignment.delete({ where: { id } });
 
     await this.auditLogsService.record({
@@ -311,11 +336,14 @@ export class AssignmentsService {
   }) {
     const [employee, subShift] = await Promise.all([
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
-      this.prisma.subShift.findUnique({ where: { id: dto.subShiftId } }),
+      this.prisma.subShift.findUnique({
+        where: { id: dto.subShiftId },
+        include: { masterShift: { select: { branchId: true } } },
+      }),
     ]);
     if (!employee) throw new NotFoundException('Employee not found');
     if (!subShift) throw new NotFoundException('Sub shift not found');
-    if (!dto.availabilityId) return;
+    if (!dto.availabilityId) return subShift;
 
     const availability = await this.prisma.availability.findUnique({
       where: { id: dto.availabilityId },
@@ -329,6 +357,24 @@ export class AssignmentsService {
         'Availability must belong to the same employee and sub shift',
       );
     }
+    return subShift;
+  }
+
+  /** Existing assignment the caller may `action` on; out of scope → 404. */
+  private async findInScope(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ) {
+    return AssignmentMapper.toDto(
+      foundOr404(
+        await this.prisma.assignment.findFirst({
+          where: inScope(id, ability, action, SUBJECT),
+          include: assignmentInclude,
+        }),
+        'Assignment not found',
+      ),
+    );
   }
 
   private async findAssignmentOrThrow(

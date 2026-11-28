@@ -2,7 +2,10 @@ import { MasterShiftResponseDto } from './dto/master-shift-response.dto';
 import { MasterShiftWithRelations } from './master-shift.types';
 
 export class MasterShiftMapper {
-  static toDto(shift: MasterShiftWithRelations): MasterShiftResponseDto {
+  static toDto(
+    this: void,
+    shift: MasterShiftWithRelations,
+  ): MasterShiftResponseDto {
     return {
       id: shift.id,
       branchId: shift.branchId,

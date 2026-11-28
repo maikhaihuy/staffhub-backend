@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ShiftStatus, SubShiftType } from '@prisma/client';
 import { SubShiftTemplatesService } from './sub-shift-template.service';
 import { PrismaService } from '@modules/prisma/prisma.service';
@@ -10,6 +14,19 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const managerOfBranch1 = caslAbilityFactory.createForUser({
+  permissions: [
+    ...['create', 'read', 'update', 'delete'].map((action) => ({
+      action,
+      subject: 'sub-shift-templates',
+      condition: { branchId: { in: '$managedBranches' } },
+    })),
+  ],
+  managedBranches: [1],
+});
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'sub-shift-templates' }],
 });
@@ -85,13 +102,13 @@ describe('SubShiftTemplatesService', () => {
     it('creates a sub shift template', async () => {
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
       prisma.subShiftTemplate.create.mockResolvedValue(template);
-      const result = await service.create(dto, 1);
+      const result = await service.create(dto, 1, adminAbility);
       expect(result.id).toBe(1);
     });
 
     it('throws NotFound when the master shift template does not exist', async () => {
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(null);
-      await expect(service.create(dto, 1)).rejects.toBeInstanceOf(
+      await expect(service.create(dto, 1, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
@@ -101,7 +118,7 @@ describe('SubShiftTemplatesService', () => {
         id: 10,
         branchId: 2,
       });
-      await expect(service.create(dto, 1)).rejects.toBeInstanceOf(
+      await expect(service.create(dto, 1, adminAbility)).rejects.toBeInstanceOf(
         BadRequestException,
       );
     });
@@ -116,6 +133,7 @@ describe('SubShiftTemplatesService', () => {
             endTime: '2026-01-01T08:00:00Z',
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -173,31 +191,36 @@ describe('SubShiftTemplatesService', () => {
 
   describe('update', () => {
     it('throws NotFound when the template does not exist', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue(null);
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(null);
       await expect(
-        service.update(99, { name: 'Evening Sub' }, 1),
+        service.update(99, { name: 'Evening Sub' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('rejects a branch mismatch when reassigning master shift template', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue(template);
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(template);
       prisma.masterShiftTemplate.findUnique.mockResolvedValue({
         id: 20,
         branchId: 2,
       });
       await expect(
-        service.update(1, { masterShiftTemplateId: 20 }, 1),
+        service.update(1, { masterShiftTemplateId: 20 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('updates a sub shift template', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue(template);
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(template);
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
       prisma.subShiftTemplate.update.mockResolvedValue({
         ...template,
         name: 'Evening Sub',
       });
-      const result = await service.update(1, { name: 'Evening Sub' }, 1);
+      const result = await service.update(
+        1,
+        { name: 'Evening Sub' },
+        1,
+        adminAbility,
+      );
       expect(result.name).toBe('Evening Sub');
     });
   });
@@ -218,7 +241,11 @@ describe('SubShiftTemplatesService', () => {
         ...template,
         requiredHeadcount: 2,
       });
-      const result = await service.create({ ...dto, requiredHeadcount: 2 }, 1);
+      const result = await service.create(
+        { ...dto, requiredHeadcount: 2 },
+        1,
+        adminAbility,
+      );
       expect(prisma.subShiftTemplate.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ requiredHeadcount: 2 }),
@@ -231,7 +258,11 @@ describe('SubShiftTemplatesService', () => {
     it('rejects a headcount above maxAssignments on create', async () => {
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
       await expect(
-        service.create({ ...dto, requiredHeadcount: 3, maxAssignments: 2 }, 1),
+        service.create(
+          { ...dto, requiredHeadcount: 3, maxAssignments: 2 },
+          1,
+          adminAbility,
+        ),
       ).rejects.toMatchObject({
         response: { errors: { requiredHeadcount: expect.any(Array) } },
       });
@@ -239,19 +270,19 @@ describe('SubShiftTemplatesService', () => {
     });
 
     it('checks the merged values on update (stored ceiling, new headcount)', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue({
+      prisma.subShiftTemplate.findFirst.mockResolvedValue({
         ...template,
         maxAssignments: 2,
       });
       prisma.masterShiftTemplate.findUnique.mockResolvedValue(masterTemplate);
       await expect(
-        service.update(1, { requiredHeadcount: 3 }, 1),
+        service.update(1, { requiredHeadcount: 3 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.subShiftTemplate.update).not.toHaveBeenCalled();
     });
 
     it('allows clearing the ceiling while keeping the headcount', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue({
+      prisma.subShiftTemplate.findFirst.mockResolvedValue({
         ...template,
         maxAssignments: 2,
         requiredHeadcount: 2,
@@ -261,22 +292,77 @@ describe('SubShiftTemplatesService', () => {
         ...template,
         requiredHeadcount: 3,
       });
-      await service.update(1, { maxAssignments: 3, requiredHeadcount: 3 }, 1);
+      await service.update(
+        1,
+        { maxAssignments: 3, requiredHeadcount: 3 },
+        1,
+        adminAbility,
+      );
       expect(prisma.subShiftTemplate.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('managed-branch write scope', () => {
+    it('403s creating under an unmanaged branch', async () => {
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue({
+        id: 20,
+        branchId: 2,
+      });
+      await expect(
+        service.create(
+          {
+            branchId: 2,
+            masterShiftTemplateId: 20,
+            name: 'Sáng',
+            type: SubShiftType.MAIN,
+            startTime: '1970-01-01T08:00:00Z',
+            endTime: '1970-01-01T12:00:00Z',
+          },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.subShiftTemplate.create).not.toHaveBeenCalled();
+    });
+
+    it('404s updating or deleting outside scope', async () => {
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(1, { name: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(1, managerOfBranch1)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('403s moving to a master template of an unmanaged branch', async () => {
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(template);
+      prisma.masterShiftTemplate.findUnique.mockResolvedValue({
+        id: 20,
+        branchId: 2,
+      });
+      await expect(
+        service.update(
+          1,
+          { branchId: 2, masterShiftTemplateId: 20 },
+          1,
+          managerOfBranch1,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 
   describe('remove', () => {
     it('throws NotFound when the template does not exist', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue(null);
-      await expect(service.remove(99)).rejects.toBeInstanceOf(
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(null);
+      await expect(service.remove(99, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
 
     it('deletes a sub shift template', async () => {
-      prisma.subShiftTemplate.findUnique.mockResolvedValue(template);
-      const result = await service.remove(1);
+      prisma.subShiftTemplate.findFirst.mockResolvedValue(template);
+      const result = await service.remove(1, adminAbility);
       expect(prisma.subShiftTemplate.delete).toHaveBeenCalledWith({
         where: { id: 1 },
       });

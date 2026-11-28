@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   AttendanceAction,
   AvailabilityStatus,
@@ -19,6 +23,22 @@ describe('AssignmentsService', () => {
   const caslAbilityFactory = new CaslAbilityFactory({
     warn: jest.fn(),
   } as unknown as LoggerService);
+  const adminAbility = caslAbilityFactory.createForUser({
+    permissions: [{ action: 'manage', subject: 'all' }],
+  });
+  const managedBranch = {
+    subShift: {
+      is: { masterShift: { is: { branchId: { in: '$managedBranches' } } } },
+    },
+  };
+  const managerOfBranch1 = caslAbilityFactory.createForUser({
+    permissions: ['create', 'read', 'update', 'delete'].map((action) => ({
+      action,
+      subject: 'assignments',
+      condition: managedBranch,
+    })),
+    managedBranches: [1],
+  });
   const unscopedCheckOutAbility = caslAbilityFactory.createForUser({
     permissions: [{ action: 'check-out', subject: 'assignments' }],
   });
@@ -63,7 +83,10 @@ describe('AssignmentsService', () => {
   it('creates an assignment and marks linked availability as assigned', async () => {
     (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
 
-    (prisma.subShift as any).findUnique.mockResolvedValue({ id: 2 });
+    (prisma.subShift as any).findUnique.mockResolvedValue({
+      id: 2,
+      masterShift: { branchId: 1 },
+    });
 
     (prisma.availability as any).findUnique.mockResolvedValue({
       id: 3,
@@ -74,7 +97,11 @@ describe('AssignmentsService', () => {
     (prisma.assignment as any).create.mockResolvedValue({ id: 10 });
 
     await expect(
-      service.create({ employeeId: 1, subShiftId: 2, availabilityId: 3 }, 99),
+      service.create(
+        { employeeId: 1, subShiftId: 2, availabilityId: 3 },
+        99,
+        adminAbility,
+      ),
     ).resolves.toEqual({ id: 10 });
 
     expect((prisma.assignment as any).create).toHaveBeenCalledWith(
@@ -231,5 +258,45 @@ describe('AssignmentsService', () => {
         scopedCheckOutAbility(42),
       ),
     ).resolves.toBeDefined();
+  });
+  describe('managed-branch write scope', () => {
+    it('403s assigning on a sub shift of an unmanaged branch', async () => {
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue({
+        id: 2,
+        masterShift: { branchId: 2 },
+      });
+      await expect(
+        service.create({ employeeId: 1, subShiftId: 2 }, 99, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect((prisma.assignment as any).create).not.toHaveBeenCalled();
+    });
+
+    it('allows assigning on a managed-branch sub shift', async () => {
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue({
+        id: 2,
+        masterShift: { branchId: 1 },
+      });
+      (prisma.assignment as any).create.mockResolvedValue({ id: 11 });
+      await service.create(
+        { employeeId: 1, subShiftId: 2 },
+        99,
+        managerOfBranch1,
+      );
+      expect((prisma.assignment as any).create).toHaveBeenCalled();
+    });
+
+    it('404s updating or deleting an assignment outside scope', async () => {
+      (prisma.assignment as any).findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(5, { note: 'x' }, 99, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.remove(5, 99, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect((prisma.assignment as any).delete).not.toHaveBeenCalled();
+      expect(auditLogsService.record).not.toHaveBeenCalled();
+    });
   });
 });

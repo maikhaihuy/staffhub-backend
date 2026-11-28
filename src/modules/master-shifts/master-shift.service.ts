@@ -12,6 +12,7 @@ import { MasterShiftMapper } from './master-shift.mapper';
 import { masterShiftInclude } from './master-shift.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
+import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
 import {
   combineWorkDateAndTime,
   toWorkDate,
@@ -26,6 +27,7 @@ export class MasterShiftsService {
   async create(
     dto: CreateMasterShiftDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<MasterShiftResponseDto> {
     if (dto.masterShiftTemplateId) {
       await this.ensureTemplateMatchesBranch(
@@ -35,6 +37,7 @@ export class MasterShiftsService {
     } else {
       await this.ensureBranch(dto.branchId);
     }
+    assertCanWrite(ability, 'create', SUBJECT, { branchId: dto.branchId });
     this.validateTimeRange(dto.startTime, dto.endTime);
 
     try {
@@ -64,6 +67,7 @@ export class MasterShiftsService {
     masterShiftTemplateId: number,
     workDate: string,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<MasterShiftResponseDto> {
     const template = await this.prisma.masterShiftTemplate.findUnique({
       where: { id: masterShiftTemplateId },
@@ -71,6 +75,9 @@ export class MasterShiftsService {
     });
     if (!template)
       throw new NotFoundException('Master shift template not found');
+    assertCanWrite(ability, 'generate', SUBJECT, {
+      branchId: template.branchId,
+    });
 
     const workDateValue = toWorkDate(workDate);
     const startTime = combineWorkDateAndTime(workDateValue, template.startTime);
@@ -199,9 +206,13 @@ export class MasterShiftsService {
     return MasterShiftMapper.toDto(shift);
   }
 
-  private async findExisting(id: number): Promise<MasterShiftResponseDto> {
-    const shift = await this.prisma.masterShift.findUnique({
-      where: { id },
+  private async findExisting(
+    id: number,
+    ability: AppAbility,
+    action: 'update' | 'delete',
+  ): Promise<MasterShiftResponseDto> {
+    const shift = await this.prisma.masterShift.findFirst({
+      where: inScope(id, ability, action, SUBJECT),
       include: masterShiftInclude,
     });
     if (!shift) throw new NotFoundException('Master shift not found');
@@ -212,8 +223,9 @@ export class MasterShiftsService {
     id: number,
     dto: UpdateMasterShiftDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<MasterShiftResponseDto> {
-    const existing = await this.findExisting(id);
+    const existing = await this.findExisting(id, ability, 'update');
     const branchId = dto.branchId ?? existing.branchId;
     if (dto.masterShiftTemplateId) {
       await this.ensureTemplateMatchesBranch(
@@ -222,6 +234,9 @@ export class MasterShiftsService {
       );
     } else if (dto.branchId) {
       await this.ensureBranch(dto.branchId);
+    }
+    if (branchId !== existing.branchId) {
+      assertCanWrite(ability, 'update', SUBJECT, { branchId });
     }
     this.validateTimeRange(
       dto.startTime ?? existing.startTime.toISOString(),
@@ -242,8 +257,8 @@ export class MasterShiftsService {
     return MasterShiftMapper.toDto(shift);
   }
 
-  async remove(id: number) {
-    await this.findExisting(id);
+  async remove(id: number, ability: AppAbility) {
+    await this.findExisting(id, ability, 'delete');
     await this.prisma.masterShift.delete({ where: { id } });
     return { message: 'Master shift deleted successfully' };
   }

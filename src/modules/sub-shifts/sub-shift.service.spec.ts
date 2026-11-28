@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ShiftStatus, SubShiftType } from '@prisma/client';
 import { SubShiftsService } from './sub-shift.service';
 import { PrismaService } from '@modules/prisma/prisma.service';
@@ -10,6 +14,21 @@ import { LoggerService } from '@common/logger/logger.service';
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
 } as unknown as LoggerService);
+const managerOfBranch1 = caslAbilityFactory.createForUser({
+  permissions: [
+    ...['create', 'read', 'update', 'delete'].map((action) => ({
+      action,
+      subject: 'sub-shifts',
+      condition: {
+        masterShift: { is: { branchId: { in: '$managedBranches' } } },
+      },
+    })),
+  ],
+  managedBranches: [1],
+});
+const adminAbility = caslAbilityFactory.createForUser({
+  permissions: [{ action: 'manage', subject: 'all' }],
+});
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'sub-shifts' }],
 });
@@ -129,13 +148,13 @@ describe('SubShiftsService', () => {
     it('creates a sub shift', async () => {
       prisma.masterShift.findUnique.mockResolvedValue(masterShift);
       prisma.subShift.create.mockResolvedValue(subShift);
-      const result = await service.create(dto, 1);
+      const result = await service.create(dto, 1, adminAbility);
       expect(result.id).toBe(1);
     });
 
     it('throws NotFound when the master shift does not exist', async () => {
       prisma.masterShift.findUnique.mockResolvedValue(null);
-      await expect(service.create(dto, 1)).rejects.toBeInstanceOf(
+      await expect(service.create(dto, 1, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
@@ -144,7 +163,7 @@ describe('SubShiftsService', () => {
       prisma.masterShift.findUnique.mockResolvedValue(masterShift);
       prisma.subShiftTemplate.findUnique.mockResolvedValue(null);
       await expect(
-        service.create({ ...dto, subShiftTemplateId: 5 }, 1),
+        service.create({ ...dto, subShiftTemplateId: 5 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -155,7 +174,7 @@ describe('SubShiftsService', () => {
         branchId: 2,
       });
       await expect(
-        service.create({ ...dto, subShiftTemplateId: 5 }, 1),
+        service.create({ ...dto, subShiftTemplateId: 5 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -169,6 +188,7 @@ describe('SubShiftsService', () => {
             endTime: '2026-01-01T08:00:00Z',
           },
           1,
+          adminAbility,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -176,20 +196,25 @@ describe('SubShiftsService', () => {
 
   describe('update', () => {
     it('throws NotFound when the sub shift does not exist', async () => {
-      prisma.subShift.findUnique.mockResolvedValue(null);
+      prisma.subShift.findFirst.mockResolvedValue(null);
       await expect(
-        service.update(99, { title: 'Evening' }, 1),
+        service.update(99, { title: 'Evening' }, 1, adminAbility),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('updates a sub shift', async () => {
-      prisma.subShift.findUnique.mockResolvedValue(subShift);
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
       prisma.masterShift.findUnique.mockResolvedValue(masterShift);
       prisma.subShift.update.mockResolvedValue({
         ...subShift,
         title: 'Evening',
       });
-      const result = await service.update(1, { title: 'Evening' }, 1);
+      const result = await service.update(
+        1,
+        { title: 'Evening' },
+        1,
+        adminAbility,
+      );
       expect(result.title).toBe('Evening');
     });
   });
@@ -209,7 +234,11 @@ describe('SubShiftsService', () => {
         ...subShift,
         requiredHeadcount: 2,
       });
-      const result = await service.create({ ...dto, requiredHeadcount: 2 }, 1);
+      const result = await service.create(
+        { ...dto, requiredHeadcount: 2 },
+        1,
+        adminAbility,
+      );
       expect(prisma.subShift.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ requiredHeadcount: 2 }),
@@ -221,36 +250,83 @@ describe('SubShiftsService', () => {
     it('rejects a headcount above maxAssignments on create', async () => {
       prisma.masterShift.findUnique.mockResolvedValue(masterShift);
       await expect(
-        service.create({ ...dto, requiredHeadcount: 3, maxAssignments: 2 }, 1),
+        service.create(
+          { ...dto, requiredHeadcount: 3, maxAssignments: 2 },
+          1,
+          adminAbility,
+        ),
       ).rejects.toMatchObject({
         response: { errors: { requiredHeadcount: expect.any(Array) } },
       });
     });
 
     it('checks the merged values on update', async () => {
-      prisma.subShift.findUnique.mockResolvedValue({
+      prisma.subShift.findFirst.mockResolvedValue({
         ...subShift,
         maxAssignments: 1,
       });
       prisma.masterShift.findUnique.mockResolvedValue(masterShift);
       await expect(
-        service.update(1, { requiredHeadcount: 2 }, 1),
+        service.update(1, { requiredHeadcount: 2 }, 1, adminAbility),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.subShift.update).not.toHaveBeenCalled();
     });
   });
 
+  describe('managed-branch write scope', () => {
+    const dto = {
+      masterShiftId: 2,
+      title: 'Tối',
+      type: SubShiftType.MAIN,
+      startTime: '2026-11-30T16:00:00Z',
+      endTime: '2026-11-30T21:30:00Z',
+    };
+
+    it('allows creating under a managed-branch master shift', async () => {
+      prisma.masterShift.findUnique.mockResolvedValue(masterShift);
+      prisma.subShift.create.mockResolvedValue(subShift);
+      await service.create({ ...dto, masterShiftId: 1 }, 1, managerOfBranch1);
+      expect(prisma.subShift.create).toHaveBeenCalled();
+    });
+
+    it('403s creating under a master shift of an unmanaged branch', async () => {
+      prisma.masterShift.findUnique.mockResolvedValue({ id: 2, branchId: 2 });
+      await expect(
+        service.create(dto, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.subShift.create).not.toHaveBeenCalled();
+    });
+
+    it('404s updating or deleting outside scope', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update(1, { title: 'X' }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.remove(1, managerOfBranch1)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('403s moving to a master shift of an unmanaged branch', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
+      prisma.masterShift.findUnique.mockResolvedValue({ id: 2, branchId: 2 });
+      await expect(
+        service.update(1, { masterShiftId: 2 }, 1, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
   describe('remove', () => {
     it('throws NotFound when the sub shift does not exist', async () => {
-      prisma.subShift.findUnique.mockResolvedValue(null);
-      await expect(service.remove(99)).rejects.toBeInstanceOf(
+      prisma.subShift.findFirst.mockResolvedValue(null);
+      await expect(service.remove(99, adminAbility)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
 
     it('deletes a sub shift', async () => {
-      prisma.subShift.findUnique.mockResolvedValue(subShift);
-      const result = await service.remove(1);
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
+      const result = await service.remove(1, adminAbility);
       expect(prisma.subShift.delete).toHaveBeenCalledWith({ where: { id: 1 } });
       expect(result.message).toBeDefined();
     });

@@ -30,8 +30,9 @@ export class SubShiftsController {
   create(
     @Body() dto: CreateSubShiftDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'read', subject: 'sub-shifts' })
@@ -61,13 +62,17 @@ export class SubShiftsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateSubShiftDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'sub-shifts' })
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.remove(id, ability);
   }
 }

@@ -3,6 +3,7 @@ import { MasterShiftTemplateWithRelations } from './master-shift-template.types'
 
 export class MasterShiftTemplateMapper {
   static toDto(
+    this: void,
     template: MasterShiftTemplateWithRelations,
   ): MasterShiftTemplateResponseDto {
     return {

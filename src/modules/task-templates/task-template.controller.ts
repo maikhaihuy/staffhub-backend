@@ -30,8 +30,9 @@ export class TaskTemplatesController {
   create(
     @Body() dto: CreateTaskTemplateDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.create(dto, user.userId);
+    return this.service.create(dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'read', subject: 'task-templates' })
@@ -61,13 +62,17 @@ export class TaskTemplatesController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateTaskTemplateDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.update(id, dto, user.userId);
+    return this.service.update(id, dto, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'task-templates' })
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.remove(id, ability);
   }
 }
