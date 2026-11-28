@@ -51,7 +51,7 @@
 
 ## 6. End-to-end and docs
 
-- [ ] 6.1 Extend `test/rbac-multi-role-managed-branches.e2e-spec.ts` (or a new
+- [x] 6.1 Extend `test/rbac-multi-role-managed-branches.e2e-spec.ts` (or a new
       `test/manager-write-scoping.e2e-spec.ts`): Manager of branch A gets 403 creating and 404
       updating/deleting branch B's master shift template, sub shift template, master shift, sub
       shift, task, assignment and schedule config; 403 generating from B's template; 403 creating
