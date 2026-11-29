@@ -324,6 +324,26 @@ describe('AvailabilityService row-scoping', () => {
       expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
     });
 
+    it('masks the update response too', async () => {
+      (prisma.availability as any).findUnique.mockResolvedValue(row(null));
+      (prisma.availability as any).update = jest
+        .fn()
+        .mockResolvedValue({ ...row(null), note: 'đổi' });
+      (prisma as any).subShift = {
+        findUnique: jest.fn().mockResolvedValue({
+          startTime: new Date('2026-12-07T08:00:00Z'),
+          endTime: new Date('2026-12-07T12:00:00Z'),
+        }),
+      };
+      const result = await service.update(
+        7,
+        { note: 'đổi' },
+        1,
+        employeeAbility,
+      );
+      expect(result.status).toBe(AvailabilityStatus.REGISTERED);
+    });
+
     it('leaves other statuses untouched', async () => {
       (prisma.availability as any).findMany.mockResolvedValue([
         row(null, AvailabilityStatus.CANCELLED),

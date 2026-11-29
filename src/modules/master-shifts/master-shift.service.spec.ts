@@ -487,6 +487,7 @@ describe('MasterShiftsService', () => {
       const result = await service.setClosed(1, true, 7, adminAbility);
 
       expect(result.isClosed).toBe(true);
+      expect(result.publishedAt).toBeNull();
       expect(tx.assignment.count).toHaveBeenCalledWith({
         where: { subShift: { masterShiftId: 1 } },
       });

@@ -37,7 +37,7 @@ The body of `generateFromTemplate()` is extracted into
 already in `MasterShiftsModule.exports`) and used by both the single-day route and week opening,
 so week days are byte-for-byte what single-day generation produces. Opening a week runs all
 missing days in **one** `$transaction` (atomic, Q4 skip check inside it). A concurrent second open
-hits `@@unique([branchId, workDate, title])` → mapped to `409` "Tuần đang được mở, thử lại".
+hits `@@unique([branchId, workDate, title])` → mapped to `409` "Tuần đang được mở, vui lòng thử lại".
 _Alternative_: call `generateFromTemplate` seven times — rejected, not atomic and re-reads the
 template seven times.
 
@@ -56,8 +56,8 @@ branch-scope wiring and the catalog entry for no extra control.
 ### D3 — Published state = `MasterShift.publishedAt` (Q1)
 A week is the set of the branch's master shifts with `workDate` in `[weekStart, weekStart+6]`.
 Publish runs `updateMany({ where: { branchId, workDate in week, publishedAt: null }, data: { publishedAt: now, updatedBy } })`
-plus the audit row in one transaction (ids read first in the same transaction for the audit
-`after`). Audit: `subject: 'schedule-weeks'`, `action: 'publish'`, `entityId: branchId`
+plus the audit row in one transaction; the audit `after` lists the ids re-read with this call's
+exact `publishedAt`, so a concurrent publish never makes two rows claim the same days. Audit: `subject: 'schedule-weeks'`, `action: 'publish'`, `entityId: branchId`
 (precedent: `manager-branches` uses the parent id), `after: { weekStart, masterShiftIds, publishedAt }`.
 Nothing to publish → no write, no audit, `200`. No master shift in the week → `404`
 "Tuần này chưa được mở".
@@ -119,7 +119,9 @@ Template resolution: explicit id → must exist (404) and belong to the branch (
 "Chi nhánh có nhiều mẫu ca, hãy chọn masterShiftTemplateId".
 
 ### D10 — DTO surface
-`MasterShiftResponseDto` + `publishedAt`, `isClosed`; `SubShiftResponseDto` + `isClosed`. Create /
+`MasterShiftResponseDto` + `publishedAt`, `isClosed`; `SubShiftResponseDto` + `isClosed`, and its
+`masterShift` ref + `isClosed`, `publishedAt` (so a client can tell "effectively closed" / draft
+from one sub shift). Create /
 update DTOs unchanged, so the global `forbidNonWhitelisted` pipe rejects the new fields. The
 nested `subShifts` array in master shift responses is the raw Prisma row and gains `isClosed`
 automatically.
@@ -133,8 +135,13 @@ automatically.
   "re-seed needed"; seed upsert replaces role grants wholesale.
 - [Fixed +07:00 offset] → correct for Vietnam (no DST); isolated in one constant.
 - [Publish is not tied to the registration deadline] → by design (Q6, manager's call).
-- [Employee could still check in to a draft assignment by guessing its id] → no UI path; follow-up
-  note for BA.
+- [Employee could still check in to a draft assignment by guessing its id, and sees their own
+  draft assignment embedded in `GET /leave-requests` if a manager files leave against a draft day]
+  → no UI path to either; follow-up note for BA (draft-visibility hardening).
+- [Close vs assign race: `setClosed` counts then updates and `AssignmentsService.create` checks
+  the flag outside its transaction, so a close and an assign landing at the same moment could both
+  succeed] → accepted for a two-branch shop (same trade-off as concurrent open); a row lock
+  (`FOR UPDATE` / `FOR SHARE`) is the fix if it ever shows up.
 
 ## Migration Plan
 

@@ -50,7 +50,7 @@ so the manager cannot run the week in StaffHub. This is P2a of that brief (items
 - `prisma/schema.prisma` + one additive migration.
 - New `src/modules/schedules/`; `master-shifts` (generation extracted for reuse, closed endpoint,
   response fields), `sub-shifts` (closed endpoint, response field), `assignments` (closed check),
-  `availability` (status masking), `src/common/helpers/shift-time.helper.ts` (shop "now", week helpers).
+  `availability` (status masking), new `src/common/helpers/schedule.helper.ts` (shop "now", week, deadline helpers).
 - `prisma/seed.ts`: new `publish` permission and grants; Employee `read:assignments` condition
   gains "day is published". Re-seed needed.
 - Frontend (P2/P3-FE) consumes the new endpoints; current staff screens keep working but show no

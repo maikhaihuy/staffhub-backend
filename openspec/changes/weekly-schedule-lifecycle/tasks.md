@@ -68,7 +68,7 @@
 
 - [x] 7.1 Repo `CLAUDE.md`: audited actions (publish/close), `publishedAt` semantics and the
       Employee draft rule, `schedules` module. Verify: diff reviewed.
-- [ ] 7.2 `pnpm lint`, full `pnpm test`, `tsc --noEmit` green; run `spec-reviewer` and
+- [x] 7.2 `pnpm lint`, full `pnpm test`, `tsc --noEmit` green; run `spec-reviewer` and
       `code-reviewer` subagents and fix findings. Verify: command output in the PR text.
 
 ## Workflow follow-up

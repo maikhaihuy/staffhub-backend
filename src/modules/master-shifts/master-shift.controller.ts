@@ -9,7 +9,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { RequirePermissions } from '@common/decorators/permissions.decorator';
 import { AuthenticatedUser } from '@modules/auth/decorators/authenticated-user.decorator';
 import { AuthenticatedUserDto } from '@modules/auth/dto/authenticated-user.dto';
@@ -18,6 +23,7 @@ import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { CreateMasterShiftDto } from './dto/create-master-shift.dto';
 import { UpdateMasterShiftDto } from './dto/update-master-shift.dto';
 import { SetClosedDto } from '@common/dto/set-closed.dto';
+import { MasterShiftResponseDto } from './dto/master-shift-response.dto';
 import { MasterShiftsService } from './master-shift.service';
 
 @ApiTags('master-shifts')
@@ -98,6 +104,7 @@ export class MasterShiftsController {
     description:
       '409 while any khung of the day still has assignments; reopening always succeeds.',
   })
+  @ApiOkResponse({ type: MasterShiftResponseDto })
   setClosed(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: SetClosedDto,

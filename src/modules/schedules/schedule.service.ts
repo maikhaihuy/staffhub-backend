@@ -146,6 +146,16 @@ export class SchedulesService {
         where: { id: { in: ids }, publishedAt: null },
         data: { publishedAt, updatedBy: currentUserId },
       });
+      // Audit exactly the days this call stamped: a concurrent publish may
+      // have stamped some of `ids` first.
+      const stamped = (
+        await tx.masterShift.findMany({
+          where: { id: { in: ids }, publishedAt },
+          select: { id: true },
+          orderBy: [{ workDate: 'asc' }, { startTime: 'asc' }],
+        })
+      ).map((d) => d.id);
+      if (stamped.length === 0) return;
       await this.auditLogsService.record(
         {
           actorId: currentUserId,
@@ -154,7 +164,7 @@ export class SchedulesService {
           entityId: branchId,
           after: {
             weekStart: weekStart.toISOString().slice(0, 10),
-            masterShiftIds: ids,
+            masterShiftIds: stamped,
             publishedAt: publishedAt.toISOString(),
           },
         },

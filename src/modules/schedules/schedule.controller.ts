@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
@@ -38,7 +39,7 @@ export class SchedulesController {
     description:
       'Creates Monday..Sunday unpublished, skipping dates that already have a master shift. Idempotent.',
   })
-  @ApiOkResponse({ type: WeekScheduleResponseDto })
+  @ApiCreatedResponse({ type: WeekScheduleResponseDto })
   openWeek(
     @Body() dto: OpenWeekDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,

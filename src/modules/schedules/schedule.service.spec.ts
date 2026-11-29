@@ -388,11 +388,12 @@ describe('SchedulesService', () => {
 
   describe('publishWeek', () => {
     it('stamps only unpublished days and writes one audit row', async () => {
-      tx.masterShift.findMany.mockResolvedValue([
+      tx.masterShift.findMany.mockResolvedValueOnce([
         { id: 1, publishedAt: new Date('2026-12-06T03:00:00Z') },
         { id: 2, publishedAt: null },
         { id: 3, publishedAt: null },
       ]);
+      tx.masterShift.findMany.mockResolvedValueOnce([{ id: 2 }, { id: 3 }]);
 
       await service.publishWeek('2026-12-07', NVL, 7, managerOfNvl);
 
@@ -415,6 +416,26 @@ describe('SchedulesService', () => {
         },
         tx,
       );
+    });
+
+    it('audits only the days this call stamped when a concurrent publish won some', async () => {
+      tx.masterShift.findMany.mockResolvedValueOnce([
+        { id: 2, publishedAt: null },
+        { id: 3, publishedAt: null },
+      ]);
+      tx.masterShift.findMany.mockResolvedValueOnce([{ id: 3 }]);
+      await service.publishWeek('2026-12-07', NVL, 7, managerOfNvl);
+      expect(auditLogs.record.mock.calls[0][0].after.masterShiftIds).toEqual([
+        3,
+      ]);
+
+      auditLogs.record.mockClear();
+      tx.masterShift.findMany.mockResolvedValueOnce([
+        { id: 2, publishedAt: null },
+      ]);
+      tx.masterShift.findMany.mockResolvedValueOnce([]);
+      await service.publishWeek('2026-12-07', NVL, 7, managerOfNvl);
+      expect(auditLogs.record).not.toHaveBeenCalled();
     });
 
     it('does nothing and audits nothing when every day is published', async () => {
