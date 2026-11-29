@@ -16,6 +16,8 @@ export class MasterShiftMapper {
       endTime: shift.endTime,
       status: shift.status,
       note: shift.note,
+      publishedAt: shift.publishedAt,
+      isClosed: shift.isClosed,
       branch: shift.branch,
       masterShiftTemplate: shift.masterShiftTemplate,
       subShifts: shift.subShifts,

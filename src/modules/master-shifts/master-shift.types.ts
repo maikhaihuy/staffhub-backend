@@ -10,3 +10,14 @@ export const masterShiftInclude = {
 export type MasterShiftWithRelations = Prisma.MasterShiftGetPayload<{
   include: typeof masterShiftInclude;
 }>;
+
+/** What day generation needs from a master shift template. */
+export const masterShiftTemplateGenerationInclude = {
+  subShiftTemplates: true,
+  taskTemplates: true,
+} satisfies Prisma.MasterShiftTemplateInclude;
+
+export type MasterShiftTemplateForGeneration =
+  Prisma.MasterShiftTemplateGetPayload<{
+    include: typeof masterShiftTemplateGenerationInclude;
+  }>;

@@ -10,7 +10,10 @@ import { UpdateAvailabilityDto } from './dto/update-availability.dto';
 import { AvailabilityResponseDto } from './dto/availability-response.dto';
 import { AvailabilityStatus, Prisma } from '@prisma/client';
 import { AvailabilityMapper } from './availability.mapper';
-import { availabilityWithEmployeeInclude } from './availability.types';
+import {
+  AvailabilityWithEmployee,
+  availabilityWithEmployeeInclude,
+} from './availability.types';
 import { userWithEmployeeInclude } from '@modules/users/user.types';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
@@ -42,6 +45,7 @@ export class AvailabilityService {
   async create(
     createAvailabilityDto: CreateAvailabilityDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<AvailabilityResponseDto> {
     const employee = await this.getCurrentUserEmployee(currentUserId);
 
@@ -91,7 +95,7 @@ export class AvailabilityService {
         after: availability,
       });
 
-      return AvailabilityMapper.toDto(availability);
+      return AvailabilityMapper.toDto(this.present(availability, ability));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
@@ -134,7 +138,9 @@ export class AvailabilityService {
       },
     });
 
-    return AvailabilityMapper.toDtos(availabilities);
+    return AvailabilityMapper.toDtos(
+      availabilities.map((row) => this.present(row, ability)),
+    );
   }
 
   async findOne(
@@ -153,13 +159,14 @@ export class AvailabilityService {
       throw new NotFoundException('Availability not found');
     }
 
-    return AvailabilityMapper.toDto(availability);
+    return AvailabilityMapper.toDto(this.present(availability, ability));
   }
 
   async update(
     id: number,
     updateAvailabilityDto: UpdateAvailabilityDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<AvailabilityResponseDto> {
     const availability = await this.prisma.availability.findUnique({
       where: { id },
@@ -213,7 +220,9 @@ export class AvailabilityService {
         after: updatedAvailability,
       });
 
-      return AvailabilityMapper.toDto(updatedAvailability);
+      return AvailabilityMapper.toDto(
+        this.present(updatedAvailability, ability),
+      );
     } catch (error: any) {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
@@ -259,6 +268,35 @@ export class AvailabilityService {
     });
 
     return { message: 'Availability deleted successfully' };
+  }
+
+  /**
+   * Hide a draft assignment behind its availability: `ASSIGNED` is shown as
+   * `REGISTERED` when the caller may not read the assignment it led to (an
+   * Employee before the day is published). Decided by the same CASL rule
+   * that hides the assignment itself, so the two never disagree. Response
+   * only — the stored status is unchanged.
+   */
+  private present(
+    row: AvailabilityWithEmployee,
+    ability: AppAbility,
+  ): AvailabilityWithEmployee {
+    if (row.status !== AvailabilityStatus.ASSIGNED) return row;
+    const canSeeAssignment = ability.can(
+      'read',
+      subject('assignments', {
+        employeeId: row.employeeId,
+        subShift: {
+          masterShift: {
+            branchId: row.subShift.masterShift.branchId,
+            publishedAt: row.subShift.masterShift.publishedAt,
+          },
+        },
+      }),
+    );
+    return canSeeAssignment
+      ? row
+      : { ...row, status: AvailabilityStatus.REGISTERED };
   }
 
   private validateCustomWindow(

@@ -18,6 +18,12 @@ export class SubShiftMasterShiftRefDto {
 
   @ApiProperty()
   workDate!: Date;
+
+  @ApiProperty({ description: 'Whole day closed (Đóng cửa)' })
+  isClosed!: boolean;
+
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  publishedAt!: Date | null;
 }
 
 export class SubShiftTemplateRefDto {
@@ -71,6 +77,9 @@ export class SubShiftResponseDto {
 
   @ApiPropertyOptional()
   note?: string | null;
+
+  @ApiProperty({ description: 'Khung closed (Nghỉ)' })
+  isClosed!: boolean;
 
   @ApiProperty({ type: SubShiftMasterShiftRefDto })
   masterShift!: SubShiftMasterShiftRefDto;

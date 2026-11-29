@@ -4,6 +4,8 @@ import { AvailabilityService } from './availability.service';
 import { PrismaService } from '@modules/prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
 import { LoggerService } from '@common/logger/logger.service';
+import { AvailabilityStatus } from '@prisma/client';
+import { EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION } from '@modules/casl/seeded-conditions';
 
 describe('AvailabilityService row-scoping', () => {
   let prisma: Partial<PrismaService>;
@@ -242,6 +244,92 @@ describe('AvailabilityService row-scoping', () => {
       await expect(
         service.remove(999, 42, deleteAbility(false, 42)),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('draft assignment masking', () => {
+    const row = (
+      publishedAt: Date | null,
+      status: AvailabilityStatus = AvailabilityStatus.ASSIGNED,
+    ) => ({
+      id: 7,
+      employeeId: 42,
+      subShiftId: 3,
+      startTime: null,
+      endTime: null,
+      status,
+      note: null,
+      createdAt: new Date(),
+      createdBy: 1,
+      updatedAt: new Date(),
+      updatedBy: 1,
+      employee: null,
+      subShift: {
+        id: 3,
+        masterShift: {
+          id: 2,
+          title: 'Ngày',
+          branchId: 1,
+          workDate: new Date('2026-12-07'),
+          publishedAt,
+        },
+      },
+    });
+    const employeeAbility = caslAbilityFactory.createForUser({
+      employeeId: 42,
+      permissions: [
+        {
+          action: 'read',
+          subject: 'availability',
+          condition: { employeeId: '$self' },
+        },
+        {
+          action: 'read',
+          subject: 'assignments',
+          condition: EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION,
+        },
+      ],
+    });
+    const managerOfBranch1 = caslAbilityFactory.createForUser({
+      managedBranches: [1],
+      permissions: ['availability', 'assignments'].map((subjectName) => ({
+        action: 'read',
+        subject: subjectName,
+        condition: {
+          subShift: {
+            is: {
+              masterShift: { is: { branchId: { in: '$managedBranches' } } },
+            },
+          },
+        },
+      })),
+    });
+    const range = [new Date('2026-12-07'), new Date('2026-12-14')] as const;
+
+    it('shows ASSIGNED as REGISTERED to an employee while the day is a draft', async () => {
+      (prisma.availability as any).findMany.mockResolvedValue([row(null)]);
+      const [result] = await service.findAll(...range, employeeAbility);
+      expect(result.status).toBe(AvailabilityStatus.REGISTERED);
+    });
+
+    it('shows ASSIGNED once the day is published', async () => {
+      (prisma.availability as any).findFirst.mockResolvedValue(row(new Date()));
+      const result = await service.findOne(7, employeeAbility);
+      expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
+    });
+
+    it('never masks for a manager of the branch', async () => {
+      (prisma.availability as any).findMany.mockResolvedValue([row(null)]);
+      const [result] = await service.findAll(...range, managerOfBranch1);
+      expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
+    });
+
+    it('leaves other statuses untouched', async () => {
+      (prisma.availability as any).findMany.mockResolvedValue([
+        row(null, AvailabilityStatus.CANCELLED),
+      ]);
+      const [result] = await service.findAll(...range, employeeAbility);
+      expect(result.status).toBe(AvailabilityStatus.CANCELLED);
     });
   });
 });

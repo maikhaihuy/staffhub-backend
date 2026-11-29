@@ -30,6 +30,7 @@ import { PayrollEntriesModule } from './modules/payroll-entries/payroll-entry.mo
 import { BranchScheduleConfigsModule } from './modules/branch-schedule-configs/branch-schedule-config.module';
 import { CoverageRequirementsModule } from './modules/coverage-requirements/coverage-requirement.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
+import { SchedulesModule } from './modules/schedules/schedule.module';
 
 @Module({
   imports: [
@@ -62,6 +63,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     TaskTemplatesModule,
     MasterShiftsModule,
     SubShiftsModule,
+    SchedulesModule,
     AssignmentsModule,
     TasksModule,
     AvailabilityModule,

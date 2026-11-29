@@ -1,6 +1,7 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { PrismaService } from '@modules/prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { LoggerService } from '@common/logger/logger.service';
+import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
@@ -57,7 +59,13 @@ describe('SubShiftsService', () => {
     };
     masterShift: { findUnique: jest.Mock };
     subShiftTemplate: { findUnique: jest.Mock };
+    $transaction: jest.Mock;
   };
+  let tx: {
+    assignment: { count: jest.Mock };
+    subShift: { update: jest.Mock };
+  };
+  let auditLogs: { record: jest.Mock };
   let service: SubShiftsService;
 
   const masterShift = { id: 1, branchId: 1 };
@@ -72,6 +80,7 @@ describe('SubShiftsService', () => {
     maxAssignments: null,
     status: ShiftStatus.ACTIVE,
     note: null,
+    isClosed: false,
     createdAt: new Date(),
     createdBy: 1,
     updatedAt: new Date(),
@@ -90,8 +99,19 @@ describe('SubShiftsService', () => {
       },
       masterShift: { findUnique: jest.fn() },
       subShiftTemplate: { findUnique: jest.fn() },
+      $transaction: jest.fn((callback: (tx: unknown) => unknown) =>
+        callback(tx),
+      ),
     };
-    service = new SubShiftsService(prisma as unknown as PrismaService);
+    tx = {
+      assignment: { count: jest.fn() },
+      subShift: { update: jest.fn() },
+    };
+    auditLogs = { record: jest.fn() };
+    service = new SubShiftsService(
+      prisma as unknown as PrismaService,
+      auditLogs as unknown as AuditLogsService,
+    );
   });
 
   describe('findOne', () => {
@@ -329,6 +349,75 @@ describe('SubShiftsService', () => {
       const result = await service.remove(1, adminAbility);
       expect(prisma.subShift.delete).toHaveBeenCalledWith({ where: { id: 1 } });
       expect(result.message).toBeDefined();
+    });
+  });
+
+  describe('setClosed', () => {
+    it('closes an unstaffed khung and audits before/after', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
+      tx.assignment.count.mockResolvedValue(0);
+      const closed = { ...subShift, isClosed: true };
+      tx.subShift.update.mockResolvedValue(closed);
+
+      const result = await service.setClosed(1, true, 7, adminAbility);
+
+      expect(result.isClosed).toBe(true);
+      expect(tx.assignment.count).toHaveBeenCalledWith({
+        where: { subShiftId: 1 },
+      });
+      expect(auditLogs.record).toHaveBeenCalledWith(
+        {
+          actorId: 7,
+          action: 'close',
+          subject: 'sub-shifts',
+          entityId: 1,
+          before: subShift,
+          after: closed,
+        },
+        tx,
+      );
+    });
+
+    it('409s closing a staffed khung', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
+      tx.assignment.count.mockResolvedValue(2);
+      await expect(service.setClosed(1, true, 7, adminAbility)).rejects.toThrow(
+        new ConflictException('Khung đã có người, gỡ phân ca trước khi đóng'),
+      );
+      expect(tx.subShift.update).not.toHaveBeenCalled();
+      expect(auditLogs.record).not.toHaveBeenCalled();
+    });
+
+    it('always reopens', async () => {
+      prisma.subShift.findFirst.mockResolvedValue({
+        ...subShift,
+        isClosed: true,
+      });
+      tx.subShift.update.mockResolvedValue(subShift);
+      await service.setClosed(1, false, 7, adminAbility);
+      expect(tx.assignment.count).not.toHaveBeenCalled();
+      expect(auditLogs.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'reopen' }),
+        tx,
+      );
+    });
+
+    it('does nothing when the flag is unchanged', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(subShift);
+      await service.setClosed(1, false, 7, adminAbility);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(auditLogs.record).not.toHaveBeenCalled();
+    });
+
+    it('404s a khung of an unmanaged branch', async () => {
+      prisma.subShift.findFirst.mockResolvedValue(null);
+      await expect(
+        service.setClosed(1, true, 7, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.subShift.findFirst.mock.calls[0][0].where).toEqual({
+        id: 1,
+        AND: [accessibleWhere(managerOfBranch1, 'update', 'sub-shifts')],
+      });
     });
   });
 });

@@ -17,6 +17,7 @@ import { CaslAbility } from '@modules/auth/decorators/casl-ability.decorator';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { CreateMasterShiftDto } from './dto/create-master-shift.dto';
 import { UpdateMasterShiftDto } from './dto/update-master-shift.dto';
+import { SetClosedDto } from '@common/dto/set-closed.dto';
 import { MasterShiftsService } from './master-shift.service';
 
 @ApiTags('master-shifts')
@@ -88,6 +89,22 @@ export class MasterShiftsController {
     @CaslAbility() ability: AppAbility,
   ) {
     return this.service.update(id, dto, user.userId, ability);
+  }
+
+  @RequirePermissions({ action: 'update', subject: 'master-shifts' })
+  @Patch(':id/closed')
+  @ApiOperation({
+    summary: 'Close (Đóng cửa) or reopen a whole day',
+    description:
+      '409 while any khung of the day still has assignments; reopening always succeeds.',
+  })
+  setClosed(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SetClosedDto,
+    @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.setClosed(id, dto.isClosed, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'master-shifts' })

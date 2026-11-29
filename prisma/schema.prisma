@@ -481,6 +481,11 @@ model MasterShift {
   endTime               DateTime
   status                ShiftStatus          @default(ACTIVE)
   note                  String?
+  // Weekly schedule lifecycle: null = draft (Nháp), set when the week is
+  // published (Đã chốt). Staff never see assignments of a draft day.
+  publishedAt           DateTime?
+  // Whole day closed (Đóng cửa); no assignment may target it.
+  isClosed              Boolean              @default(false)
 
   subShifts SubShift[]
   tasks     Task[]
@@ -509,6 +514,8 @@ model SubShift {
   requiredHeadcount  Int?
   status             ShiftStatus       @default(ACTIVE)
   note               String?
+  // Single khung closed (Nghỉ); no assignment may target it.
+  isClosed           Boolean           @default(false)
 
   availabilities Availability[]
   assignments    Assignment[]

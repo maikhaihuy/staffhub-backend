@@ -18,6 +18,7 @@ export class SubShiftMapper {
       requiredHeadcount: subShift.requiredHeadcount,
       status: subShift.status,
       note: subShift.note,
+      isClosed: subShift.isClosed,
       masterShift: subShift.masterShift,
       subShiftTemplate: subShift.subShiftTemplate,
       tasks: subShift.tasks,

@@ -5,7 +5,13 @@ export const availabilityWithEmployeeInclude = {
   subShift: {
     include: {
       masterShift: {
-        select: { id: true, title: true, branchId: true, workDate: true },
+        select: {
+          id: true,
+          title: true,
+          branchId: true,
+          workDate: true,
+          publishedAt: true,
+        },
       },
     },
   },

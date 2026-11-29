@@ -14,6 +14,10 @@ Huy's decisions Q1–Q8, 2026-11-29). Relevant current state on `develop` @ `fc1
 - `BranchScheduleConfig.availabilityCloseHoursBefore` is stored, never read.
 - Shift times are floating wall-clock (UTC components = shop-local time).
 
+Decisions confirmed by Huy (2026-11-29, on top of brief Q1–Q8): D2 permission mapping as below;
+assigning into a closed khung/day → `409` (D6); availability `ASSIGNED` masked for staff until
+published (D5); staff see no assignments until a week is published after merge (Risks).
+
 ## Goals / Non-Goals
 
 **Goals:** one call opens a week; one call publishes it; staff cannot learn a draft roster from the

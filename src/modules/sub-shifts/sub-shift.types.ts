@@ -7,6 +7,8 @@ export const subShiftInclude = {
       title: true,
       branchId: true,
       workDate: true,
+      isClosed: true,
+      publishedAt: true,
     },
   },
   subShiftTemplate: { select: { id: true, name: true, type: true } },
