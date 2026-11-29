@@ -9,7 +9,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermissions } from '@common/decorators/permissions.decorator';
 import { AuthenticatedUser } from '@modules/auth/decorators/authenticated-user.decorator';
 import { AuthenticatedUserDto } from '@modules/auth/dto/authenticated-user.dto';
@@ -17,6 +17,7 @@ import { CaslAbility } from '@modules/auth/decorators/casl-ability.decorator';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { CreateSubShiftDto } from './dto/create-sub-shift.dto';
 import { UpdateSubShiftDto } from './dto/update-sub-shift.dto';
+import { SetClosedDto } from '@common/dto/set-closed.dto';
 import { SubShiftsService } from './sub-shift.service';
 
 @ApiTags('sub-shifts')
@@ -65,6 +66,22 @@ export class SubShiftsController {
     @CaslAbility() ability: AppAbility,
   ) {
     return this.service.update(id, dto, user.userId, ability);
+  }
+
+  @RequirePermissions({ action: 'update', subject: 'sub-shifts' })
+  @Patch(':id/closed')
+  @ApiOperation({
+    summary: 'Close (Nghỉ) or reopen one khung',
+    description:
+      '409 while the khung still has assignments; reopening always succeeds.',
+  })
+  setClosed(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SetClosedDto,
+    @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.setClosed(id, dto.isClosed, user.userId, ability);
   }
 
   @RequirePermissions({ action: 'delete', subject: 'sub-shifts' })

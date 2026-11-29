@@ -52,6 +52,17 @@ export class MasterShiftResponseDto {
   @ApiPropertyOptional()
   note?: string | null;
 
+  @ApiPropertyOptional({
+    type: Date,
+    nullable: true,
+    description:
+      'Null while the day is a draft (Nháp); set when its week is published (Đã chốt)',
+  })
+  publishedAt!: Date | null;
+
+  @ApiProperty({ description: 'Whole day closed (Đóng cửa)' })
+  isClosed!: boolean;
+
   @ApiProperty({ type: MasterShiftBranchRefDto })
   branch!: MasterShiftBranchRefDto;
 

@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient, SubShiftType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION } from '../src/modules/casl/seeded-conditions';
 
 const prisma = new PrismaClient();
 
@@ -159,6 +160,12 @@ async function main() {
       action: 'generate',
       subject: 'master-shifts',
       description: 'Generate master shifts from templates',
+    },
+    {
+      action: 'publish',
+      subject: 'master-shifts',
+      description:
+        'Publish a branch week (Đã chốt) so staff see its assignments',
     },
     {
       action: 'complete',
@@ -468,6 +475,13 @@ async function main() {
       actions: ['generate'],
       condition: { branchId: { in: '$managedBranches' } },
     },
+    // Publishing a week (weekly-schedule-lifecycle) is limited to the
+    // manager's branches, like generating it.
+    {
+      subject: 'master-shifts',
+      actions: ['publish'],
+      condition: { branchId: { in: '$managedBranches' } },
+    },
     { subject: 'tasks', actions: ['complete'] },
     // Any caller may upload a file (e.g. task-completion evidence) —
     // nothing to scope against yet, so unconditioned.
@@ -495,7 +509,10 @@ async function main() {
     {
       subject: 'assignments',
       actions: ['read'],
-      condition: { employeeId: '$self' },
+      // Own assignments of published days only: staff never see a draft
+      // (Nháp) roster, not even their own row (weekly-schedule-lifecycle,
+      // QĐ-26). Day/khung structure stays readable via SCHEDULING_SUBJECTS.
+      condition: EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION,
     },
     {
       subject: 'assignments',

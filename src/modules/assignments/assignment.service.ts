@@ -28,6 +28,10 @@ import {
   inScope,
 } from '@modules/casl/scoped-write';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import {
+  ASSIGN_CLOSED_MESSAGE,
+  isEffectivelyClosed,
+} from '@common/helpers/schedule.helper';
 
 const SUBJECT = 'assignments';
 
@@ -47,6 +51,9 @@ export class AssignmentsService {
     assertCanWrite(ability, 'create', SUBJECT, {
       subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
     });
+    if (isEffectivelyClosed(subShift)) {
+      throw new ConflictException(ASSIGN_CLOSED_MESSAGE);
+    }
 
     try {
       const assignment = await this.prisma.$transaction(async (tx) => {
@@ -152,6 +159,9 @@ export class AssignmentsService {
       assertCanWrite(ability, 'update', SUBJECT, {
         subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
       });
+      if (isEffectivelyClosed(subShift)) {
+        throw new ConflictException(ASSIGN_CLOSED_MESSAGE);
+      }
     }
 
     const updated = await this.prisma.assignment.update({
@@ -338,7 +348,9 @@ export class AssignmentsService {
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
       this.prisma.subShift.findUnique({
         where: { id: dto.subShiftId },
-        include: { masterShift: { select: { branchId: true } } },
+        include: {
+          masterShift: { select: { branchId: true, isClosed: true } },
+        },
       }),
     ]);
     if (!employee) throw new NotFoundException('Employee not found');

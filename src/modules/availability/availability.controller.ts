@@ -44,10 +44,12 @@ export class AvailabilityController {
   create(
     @Body() createAvailabilityDto: CreateAvailabilityDto,
     @AuthenticatedUser() currentUser: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
     return this.availabilityService.create(
       createAvailabilityDto,
       currentUser.userId,
+      ability,
     );
   }
 
@@ -128,11 +130,13 @@ export class AvailabilityController {
     @Param('id', ParseIntPipe) id: number,
     @Body() updateAvailabilityDto: UpdateAvailabilityDto,
     @AuthenticatedUser() currentUser: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
     return this.availabilityService.update(
       id,
       updateAvailabilityDto,
       currentUser.userId,
+      ability,
     );
   }
 

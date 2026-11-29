@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,10 +10,20 @@ import { CreateMasterShiftDto } from './dto/create-master-shift.dto';
 import { UpdateMasterShiftDto } from './dto/update-master-shift.dto';
 import { MasterShiftResponseDto } from './dto/master-shift-response.dto';
 import { MasterShiftMapper } from './master-shift.mapper';
-import { masterShiftInclude } from './master-shift.types';
+import {
+  MasterShiftTemplateForGeneration,
+  masterShiftInclude,
+  masterShiftTemplateGenerationInclude,
+} from './master-shift.types';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
-import { assertCanWrite, inScope } from '@modules/casl/scoped-write';
+import {
+  assertCanWrite,
+  foundOr404,
+  inScope,
+} from '@modules/casl/scoped-write';
+import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import { CLOSE_STAFFED_MESSAGE } from '@common/helpers/schedule.helper';
 import {
   combineWorkDateAndTime,
   toWorkDate,
@@ -22,7 +33,10 @@ const SUBJECT = 'master-shifts';
 
 @Injectable()
 export class MasterShiftsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
 
   async create(
     dto: CreateMasterShiftDto,
@@ -71,7 +85,7 @@ export class MasterShiftsService {
   ): Promise<MasterShiftResponseDto> {
     const template = await this.prisma.masterShiftTemplate.findUnique({
       where: { id: masterShiftTemplateId },
-      include: { subShiftTemplates: true, taskTemplates: true },
+      include: masterShiftTemplateGenerationInclude,
     });
     if (!template)
       throw new NotFoundException('Master shift template not found');
@@ -79,84 +93,15 @@ export class MasterShiftsService {
       branchId: template.branchId,
     });
 
-    const workDateValue = toWorkDate(workDate);
-    const startTime = combineWorkDateAndTime(workDateValue, template.startTime);
-    const endTime = combineWorkDateAndTime(workDateValue, template.endTime);
-
     return this.prisma.$transaction(async (tx) => {
-      const masterShift = await tx.masterShift.create({
-        data: {
-          branchId: template.branchId,
-          masterShiftTemplateId: template.id,
-          workDate: workDateValue,
-          title: template.name,
-          startTime,
-          endTime,
-          status: ShiftStatus.ACTIVE,
-          createdBy: currentUserId,
-          updatedBy: currentUserId,
-        },
-      });
-
-      const subShifts = await Promise.all(
-        template.subShiftTemplates.map((subTemplate) =>
-          tx.subShift.create({
-            data: {
-              masterShiftId: masterShift.id,
-              subShiftTemplateId: subTemplate.id,
-              title: subTemplate.name,
-              type: subTemplate.type,
-              startTime: combineWorkDateAndTime(
-                workDateValue,
-                subTemplate.startTime,
-              ),
-              endTime: combineWorkDateAndTime(
-                workDateValue,
-                subTemplate.endTime,
-              ),
-              maxAssignments: subTemplate.maxAssignments,
-              requiredHeadcount: subTemplate.requiredHeadcount,
-              status: ShiftStatus.ACTIVE,
-              createdBy: currentUserId,
-              updatedBy: currentUserId,
-            },
-          }),
-        ),
+      const masterShiftId = await this.createDayFromTemplate(
+        tx,
+        template,
+        toWorkDate(workDate),
+        currentUserId,
       );
-
-      await Promise.all(
-        template.taskTemplates.map((taskTemplate) => {
-          const matchedSubShift =
-            taskTemplate.type === TaskType.DEDICATED
-              ? subShifts.find(
-                  (subShift) =>
-                    subShift.subShiftTemplateId ===
-                    taskTemplate.subShiftTemplateId,
-                )
-              : undefined;
-
-          return tx.task.create({
-            data: {
-              taskTemplateId: taskTemplate.id,
-              masterShiftId:
-                taskTemplate.type === TaskType.DEDICATED
-                  ? undefined
-                  : masterShift.id,
-              subShiftId: matchedSubShift?.id,
-              title: taskTemplate.title,
-              description: taskTemplate.description,
-              type: taskTemplate.type,
-              sortOrder: taskTemplate.sortOrder,
-              note: taskTemplate.note,
-              createdBy: currentUserId,
-              updatedBy: currentUserId,
-            },
-          });
-        }),
-      );
-
       const created = await tx.masterShift.findUnique({
-        where: { id: masterShift.id },
+        where: { id: masterShiftId },
         include: masterShiftInclude,
       });
       if (!created) {
@@ -164,6 +109,89 @@ export class MasterShiftsService {
       }
       return MasterShiftMapper.toDto(created);
     });
+  }
+
+  /**
+   * Create one dated day (master shift, its sub shifts and tasks) from a
+   * template inside the caller's transaction. Shared by single-day
+   * generation and opening a week. The day starts unpublished (draft).
+   * Returns the new master shift's id.
+   */
+  async createDayFromTemplate(
+    tx: Prisma.TransactionClient,
+    template: MasterShiftTemplateForGeneration,
+    workDate: Date,
+    currentUserId: number,
+  ): Promise<number> {
+    const startTime = combineWorkDateAndTime(workDate, template.startTime);
+    const endTime = combineWorkDateAndTime(workDate, template.endTime);
+
+    const masterShift = await tx.masterShift.create({
+      data: {
+        branchId: template.branchId,
+        masterShiftTemplateId: template.id,
+        workDate: workDate,
+        title: template.name,
+        startTime,
+        endTime,
+        status: ShiftStatus.ACTIVE,
+        createdBy: currentUserId,
+        updatedBy: currentUserId,
+      },
+    });
+
+    const subShifts = await Promise.all(
+      template.subShiftTemplates.map((subTemplate) =>
+        tx.subShift.create({
+          data: {
+            masterShiftId: masterShift.id,
+            subShiftTemplateId: subTemplate.id,
+            title: subTemplate.name,
+            type: subTemplate.type,
+            startTime: combineWorkDateAndTime(workDate, subTemplate.startTime),
+            endTime: combineWorkDateAndTime(workDate, subTemplate.endTime),
+            maxAssignments: subTemplate.maxAssignments,
+            requiredHeadcount: subTemplate.requiredHeadcount,
+            status: ShiftStatus.ACTIVE,
+            createdBy: currentUserId,
+            updatedBy: currentUserId,
+          },
+        }),
+      ),
+    );
+
+    await Promise.all(
+      template.taskTemplates.map((taskTemplate) => {
+        const matchedSubShift =
+          taskTemplate.type === TaskType.DEDICATED
+            ? subShifts.find(
+                (subShift) =>
+                  subShift.subShiftTemplateId ===
+                  taskTemplate.subShiftTemplateId,
+              )
+            : undefined;
+
+        return tx.task.create({
+          data: {
+            taskTemplateId: taskTemplate.id,
+            masterShiftId:
+              taskTemplate.type === TaskType.DEDICATED
+                ? undefined
+                : masterShift.id,
+            subShiftId: matchedSubShift?.id,
+            title: taskTemplate.title,
+            description: taskTemplate.description,
+            type: taskTemplate.type,
+            sortOrder: taskTemplate.sortOrder,
+            note: taskTemplate.note,
+            createdBy: currentUserId,
+            updatedBy: currentUserId,
+          },
+        });
+      }),
+    );
+
+    return masterShift.id;
   }
 
   async findAll(
@@ -261,6 +289,53 @@ export class MasterShiftsService {
     await this.findExisting(id, ability, 'delete');
     await this.prisma.masterShift.delete({ where: { id } });
     return { message: 'Master shift deleted successfully' };
+  }
+
+  /**
+   * Close (Đóng cửa) or reopen a whole day. Closing is rejected while any of
+   * its khung has an assignment; reopening always succeeds. Audited.
+   */
+  async setClosed(
+    id: number,
+    isClosed: boolean,
+    currentUserId: number,
+    ability: AppAbility,
+  ): Promise<MasterShiftResponseDto> {
+    const existing = foundOr404(
+      await this.prisma.masterShift.findFirst({
+        where: inScope(id, ability, 'update', SUBJECT),
+        include: masterShiftInclude,
+      }),
+      'Master shift not found',
+    );
+    if (existing.isClosed === isClosed)
+      return MasterShiftMapper.toDto(existing);
+
+    return this.prisma.$transaction(async (tx) => {
+      if (isClosed) {
+        const staffed = await tx.assignment.count({
+          where: { subShift: { masterShiftId: id } },
+        });
+        if (staffed > 0) throw new ConflictException(CLOSE_STAFFED_MESSAGE);
+      }
+      const updated = await tx.masterShift.update({
+        where: { id },
+        data: { isClosed, updatedBy: currentUserId },
+        include: masterShiftInclude,
+      });
+      await this.auditLogsService.record(
+        {
+          actorId: currentUserId,
+          action: isClosed ? 'close' : 'reopen',
+          subject: SUBJECT,
+          entityId: id,
+          before: existing,
+          after: updated,
+        },
+        tx,
+      );
+      return MasterShiftMapper.toDto(updated);
+    });
   }
 
   private async ensureBranch(branchId: number) {

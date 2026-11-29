@@ -1,6 +1,7 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { PrismaService } from '@modules/prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { LoggerService } from '@common/logger/logger.service';
+import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
@@ -48,7 +50,12 @@ const p2002 = new Prisma.PrismaClientKnownRequestError('unique', {
 
 describe('MasterShiftsService', () => {
   let tx: {
-    masterShift: { create: jest.Mock; findUnique: jest.Mock };
+    masterShift: {
+      create: jest.Mock;
+      findUnique: jest.Mock;
+      update: jest.Mock;
+    };
+    assignment: { count: jest.Mock };
     subShift: { create: jest.Mock };
     task: { create: jest.Mock };
   };
@@ -66,6 +73,7 @@ describe('MasterShiftsService', () => {
     $transaction: jest.Mock;
   };
   let service: MasterShiftsService;
+  let auditLogs: { record: jest.Mock };
 
   const shift = {
     id: 1,
@@ -77,6 +85,8 @@ describe('MasterShiftsService', () => {
     endTime: new Date('2026-01-01T17:00:00Z'),
     status: ShiftStatus.ACTIVE,
     note: null,
+    publishedAt: null,
+    isClosed: false,
     createdAt: new Date(),
     createdBy: 1,
     updatedAt: new Date(),
@@ -85,7 +95,12 @@ describe('MasterShiftsService', () => {
 
   beforeEach(() => {
     tx = {
-      masterShift: { create: jest.fn(), findUnique: jest.fn() },
+      masterShift: {
+        create: jest.fn(),
+        findUnique: jest.fn(),
+        update: jest.fn(),
+      },
+      assignment: { count: jest.fn() },
       subShift: { create: jest.fn() },
       task: { create: jest.fn() },
     };
@@ -104,7 +119,11 @@ describe('MasterShiftsService', () => {
         callback(tx),
       ),
     };
-    service = new MasterShiftsService(prisma as unknown as PrismaService);
+    auditLogs = { record: jest.fn() };
+    service = new MasterShiftsService(
+      prisma as unknown as PrismaService,
+      auditLogs as unknown as AuditLogsService,
+    );
   });
 
   describe('create', () => {
@@ -224,6 +243,11 @@ describe('MasterShiftsService', () => {
           }),
         }),
       );
+      // A generated day starts as a draft (Nháp): publishedAt/isClosed are
+      // left to their column defaults (null / false).
+      const masterShiftData = tx.masterShift.create.mock.calls[0][0].data;
+      expect(masterShiftData).not.toHaveProperty('publishedAt');
+      expect(masterShiftData).not.toHaveProperty('isClosed');
       expect(tx.subShift.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -451,6 +475,82 @@ describe('MasterShiftsService', () => {
         where: { id: 1 },
       });
       expect(result.message).toBeDefined();
+    });
+  });
+
+  describe('setClosed', () => {
+    it('closes an unstaffed day and audits it inside the transaction', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
+      tx.assignment.count.mockResolvedValue(0);
+      tx.masterShift.update.mockResolvedValue({ ...shift, isClosed: true });
+
+      const result = await service.setClosed(1, true, 7, adminAbility);
+
+      expect(result.isClosed).toBe(true);
+      expect(tx.assignment.count).toHaveBeenCalledWith({
+        where: { subShift: { masterShiftId: 1 } },
+      });
+      expect(tx.masterShift.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 1 },
+          data: { isClosed: true, updatedBy: 7 },
+        }),
+      );
+      expect(auditLogs.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: 7,
+          action: 'close',
+          subject: 'master-shifts',
+          entityId: 1,
+        }),
+        tx,
+      );
+    });
+
+    it('409s closing a day that has assignments', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
+      tx.assignment.count.mockResolvedValue(2);
+
+      await expect(service.setClosed(1, true, 7, adminAbility)).rejects.toThrow(
+        new ConflictException('Khung đã có người, gỡ phân ca trước khi đóng'),
+      );
+      expect(tx.masterShift.update).not.toHaveBeenCalled();
+      expect(auditLogs.record).not.toHaveBeenCalled();
+    });
+
+    it('reopens without checking assignments', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue({
+        ...shift,
+        isClosed: true,
+      });
+      tx.masterShift.update.mockResolvedValue(shift);
+
+      await service.setClosed(1, false, 7, adminAbility);
+
+      expect(tx.assignment.count).not.toHaveBeenCalled();
+      expect(auditLogs.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'reopen' }),
+        tx,
+      );
+    });
+
+    it('is a no-op without audit when the flag is unchanged', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(shift);
+      const result = await service.setClosed(1, false, 7, adminAbility);
+      expect(result.isClosed).toBe(false);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(auditLogs.record).not.toHaveBeenCalled();
+    });
+
+    it('404s outside the caller scope', async () => {
+      prisma.masterShift.findFirst.mockResolvedValue(null);
+      await expect(
+        service.setClosed(1, true, 7, managerOfBranch1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.masterShift.findFirst.mock.calls[0][0].where).toEqual({
+        id: 1,
+        AND: [accessibleWhere(managerOfBranch1, 'update', 'master-shifts')],
+      });
     });
   });
 });

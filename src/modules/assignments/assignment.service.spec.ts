@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -297,6 +298,71 @@ describe('AssignmentsService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
       expect((prisma.assignment as any).delete).not.toHaveBeenCalled();
       expect(auditLogsService.record).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('closed khung (Nghỉ / Đóng cửa)', () => {
+    const closedMessage = 'Khung đã nghỉ hoặc ngày đóng cửa, không thể phân ca';
+    const khung = (isClosed: boolean, dayClosed: boolean) => ({
+      id: 2,
+      isClosed,
+      masterShift: { branchId: 1, isClosed: dayClosed },
+    });
+
+    it.each([
+      ['a closed khung', true, false],
+      ['a khung of a closed day', false, true],
+    ])('409s creating on %s', async (_label, isClosed, dayClosed) => {
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue(
+        khung(isClosed, dayClosed),
+      );
+      await expect(
+        service.create({ employeeId: 1, subShiftId: 2 }, 99, adminAbility),
+      ).rejects.toThrow(new ConflictException(closedMessage));
+      expect((prisma.assignment as any).create).not.toHaveBeenCalled();
+    });
+
+    it('403s (scope) before revealing that another branch khung is closed', async () => {
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue({
+        id: 2,
+        isClosed: true,
+        masterShift: { branchId: 2, isClosed: false },
+      });
+      await expect(
+        service.create({ employeeId: 1, subShiftId: 2 }, 99, managerOfBranch1),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('409s moving an assignment into a closed khung', async () => {
+      (prisma.assignment as any).findFirst.mockResolvedValue({
+        id: 10,
+        employeeId: 1,
+        subShiftId: 1,
+        availabilityId: null,
+      });
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue(khung(true, false));
+      await expect(
+        service.update(10, { subShiftId: 2 }, 99, adminAbility),
+      ).rejects.toThrow(new ConflictException(closedMessage));
+      expect((prisma.assignment as any).update).not.toHaveBeenCalled();
+    });
+
+    it('still allows editing an assignment that stays on its khung', async () => {
+      (prisma.assignment as any).findFirst.mockResolvedValue({
+        id: 10,
+        employeeId: 1,
+        subShiftId: 2,
+        availabilityId: null,
+      });
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue(khung(true, false));
+      (prisma.assignment as any).update.mockResolvedValue({ id: 10 });
+      await expect(
+        service.update(10, { note: 'đổi ghi chú' }, 99, adminAbility),
+      ).resolves.toEqual({ id: 10 });
     });
   });
 });
