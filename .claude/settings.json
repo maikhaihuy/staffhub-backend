@@ -3,6 +3,9 @@
     "allow": [
       "Bash(npx prisma *)",
       "Bash(pnpm db:seed)"
+    ],
+    "additionalDirectories": [
+      "../staffhub-docs"
     ]
   }
 }
