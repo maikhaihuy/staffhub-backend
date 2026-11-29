@@ -34,6 +34,13 @@ pnpm db:seed                           # run prisma/seed.ts directly
 
 There is no dev Docker/DB bootstrap script — `DATABASE_URL` in `.env` must point at a reachable Postgres instance before any `db:*` command works.
 
+## Subagents
+
+`.claude/agents/` holds two read-only reviewers: `spec-reviewer` (does the branch implement the
+active OpenSpec change exactly?) and `code-reviewer` (security, authorization and StaffHub
+conventions). Run both after `/opsx:apply` and fix their findings before handing over the PR text.
+Team roles and the cross-repo workflow live in `staffhub-docs/roles/`.
+
 ## OpenSpec (spec-driven changes)
 
 Non-trivial changes go through OpenSpec (`openspec/`) before code: propose → apply → archive. Use the `/opsx:propose`, `/opsx:apply`, `/opsx:archive` slash commands (or the equivalent `openspec-*` skills — both are generated twins, either works). `openspec/project.md` holds the durable project context fed into every OpenSpec artifact; `openspec/specs/<capability>/spec.md` is the synced source of truth per capability; `openspec/changes/` holds in-progress work. See [GUIDE_LINE.md](GUIDE_LINE.md) for the full workflow.
