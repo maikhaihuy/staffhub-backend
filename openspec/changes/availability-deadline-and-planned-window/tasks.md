@@ -50,7 +50,7 @@
 
 - [x] 6.1 Repo `CLAUDE.md`: availability write rules (deadline/closed/membership, `details.code`),
       planned window semantics. Verify: diff reviewed.
-- [ ] 6.2 `pnpm lint`, `pnpm test`, `tsc --noEmit`, `pnpm test:e2e` green; run `spec-reviewer` and
+- [x] 6.2 `pnpm lint`, `pnpm test`, `tsc --noEmit`, `pnpm test:e2e` green; run `spec-reviewer` and
       `code-reviewer`, fix findings, record both in `review.md`. Verify: output in the PR body.
 
 ## Workflow follow-up

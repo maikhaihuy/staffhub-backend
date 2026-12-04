@@ -154,6 +154,9 @@ describe('Availability registration rules & planned window (e2e)', () => {
   afterAll(async () => {
     // Branch deletion cascades to shifts, availability, assignments and
     // the employee's branch membership.
+    await prisma.employeeBranch
+      .deleteMany({ where: { employeeId, branchId: ownBranchId } })
+      .catch(() => {});
     for (const id of [ownBranchId, otherBranchId]) {
       if (id) await prisma.branch.delete({ where: { id } }).catch(() => {});
     }
@@ -212,6 +215,27 @@ describe('Availability registration rules & planned window (e2e)', () => {
       );
     });
 
+    it('400s a PATCH carrying status', async () => {
+      const row = await prisma.availability.create({
+        data: {
+          employeeId,
+          subShiftId: dayClosedKhungId,
+          createdBy: 1,
+          updatedBy: 1,
+        },
+      });
+      await asEmployee(request(server()).patch(`/availability/${row.id}`))
+        .send({ status: 'ASSIGNED' })
+        .expect(400);
+      await prisma.availability.delete({ where: { id: row.id } });
+    });
+
+    it('lets the manager side assign after the deadline', async () => {
+      await asAdmin(request(server()).post('/assignments'))
+        .send({ employeeId, subShiftId: pastKhungId })
+        .expect(201);
+    });
+
     it('201s on an open khung of an own branch, created REGISTERED', async () => {
       const res = await asEmployee(request(server()).post('/availability'))
         .send({
@@ -226,6 +250,17 @@ describe('Availability registration rules & planned window (e2e)', () => {
   });
 
   describe('assignment planned window', () => {
+    it('400s a planned time with an offset instead of Z', async () => {
+      await asAdmin(request(server()).post('/assignments'))
+        .send({
+          employeeId,
+          subShiftId: sangId,
+          plannedStartTime: `${OPEN_WEEK}T10:00:00+07:00`,
+          plannedEndTime: `${OPEN_WEEK}T12:00:00+07:00`,
+        })
+        .expect(400);
+    });
+
     it('400s a planned window outside the khung', async () => {
       await asAdmin(request(server()).post('/assignments'))
         .send({
@@ -238,8 +273,21 @@ describe('Availability registration rules & planned window (e2e)', () => {
     });
 
     it('copies the registered window, shows it in the week payload, and clears it with null/null', async () => {
-      const availability = await prisma.availability.findUniqueOrThrow({
+      // Self-contained: don't rely on the registration made by an earlier test.
+      const availability = await prisma.availability.upsert({
         where: { employeeId_subShiftId: { employeeId, subShiftId: sangId } },
+        update: {
+          startTime: new Date(`${OPEN_WEEK}T10:00:00.000Z`),
+          endTime: new Date(`${OPEN_WEEK}T12:00:00.000Z`),
+        },
+        create: {
+          employeeId,
+          subShiftId: sangId,
+          startTime: new Date(`${OPEN_WEEK}T10:00:00.000Z`),
+          endTime: new Date(`${OPEN_WEEK}T12:00:00.000Z`),
+          createdBy: 1,
+          updatedBy: 1,
+        },
       });
       const created = await asAdmin(request(server()).post('/assignments'))
         .send({

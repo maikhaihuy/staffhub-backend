@@ -56,17 +56,21 @@ stays for existing rows.
 
 **D5 — Planned window storage and validation.** Two nullable `DateTime` columns on `Assignment`,
 same floating wall-clock convention as `SubShift.startTime/endTime` (compare `Date` values only, no
-local-time getters). DTO fields are `@IsOptional() @IsDateString()` and accept `null`
+local-time getters). DTO fields are `@IsOptional() @IsDateString() @Matches(/Z$/)` (an offset such as
+`+07:00` would store a shifted instant; no offset would parse in server-local time) and accept `null`
 (`@ValidateIf(v !== null)`) so `PATCH` can clear. The service resolves the final pair, then checks
 both-or-neither, start < end, inside the target khung (400, Vietnamese). It is a separate small
 function, not shared with `AvailabilityService.validateCustomWindow`: that one keeps its existing
 English messages so P0 tests and the current UI are untouched.
 
 **D6 — Resolving the pair on write.**
-- create: body pair if present, else the availability's window (if `availabilityId` and the
-  availability has one), else null/null.
-- update: body pair if either key is present (null/null clears); else if `subShiftId` changes,
-  null/null; else unchanged. The final pair is validated against the final khung.
+- One key without the other (even a lone `null`) → 400 before anything else.
+- create: body pair if present (validated); else the availability's window if it still fits the
+  khung (a khung narrowed after registering drops it → whole khung, no 400); else null/null.
+- update: body pair if present (null/null clears; validated against the final khung); else if
+  `subShiftId` changes, null/null; else the stored pair unchanged and **not** re-validated —
+  `PATCH /sub-shifts/:id` may narrow a staffed khung, and that must not block unrelated edits
+  (code-review finding, see review.md).
 Copying from the availability happens only on create, not when a later `PATCH` sets `availabilityId`.
 
 **D7 — Week payload.** `WeekAssignmentDto` gains the two fields; the include already loads full

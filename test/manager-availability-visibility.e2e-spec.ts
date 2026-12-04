@@ -253,6 +253,9 @@ describe('Manager availability visibility (e2e)', () => {
         .catch(() => {});
     }
     if (branchAId) {
+      await prisma.employeeBranch
+        .deleteMany({ where: { employeeId, branchId: branchAId } })
+        .catch(() => {});
       await prisma.branch.delete({ where: { id: branchAId } }).catch(() => {});
     }
     if (branchBId) {

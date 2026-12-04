@@ -479,6 +479,25 @@ describe('AssignmentsService', () => {
         });
       });
 
+      it('falls back to the whole khung when the registered window no longer fits', async () => {
+        (prisma.availability as any).findUnique.mockResolvedValue({
+          id: 3,
+          employeeId: 1,
+          subShiftId: 2,
+          startTime: t('07:00'),
+          endTime: t('09:00'),
+        });
+        await service.create(
+          { employeeId: 1, subShiftId: 2, availabilityId: 3 },
+          99,
+          adminAbility,
+        );
+        expect(createdData()).toMatchObject({
+          plannedStartTime: null,
+          plannedEndTime: null,
+        });
+      });
+
       it('lets the body override the registered window', async () => {
         await service.create(
           {
@@ -524,7 +543,32 @@ describe('AssignmentsService', () => {
         });
       });
 
+      it('400s a lone null bound instead of clearing', async () => {
+        await expect(
+          service.update(10, { plannedStartTime: null }, 99, adminAbility),
+        ).rejects.toThrow(
+          new BadRequestException(
+            'Cần nhập cả giờ bắt đầu và giờ kết thúc dự kiến',
+          ),
+        );
+        expect((prisma.assignment as any).update).not.toHaveBeenCalled();
+      });
+
       it('keeps the window when other fields change', async () => {
+        await service.update(10, { note: 'x' }, 99, adminAbility);
+        expect(updatedData()).toMatchObject({
+          note: 'x',
+          plannedStartTime: t('10:00'),
+          plannedEndTime: t('12:00'),
+        });
+      });
+
+      it('does not re-validate a stored window on an unrelated edit', async () => {
+        // the khung was narrowed to 11:00–12:00 after the 10:00–12:00 window was set
+        (prisma.subShift as any).findUnique.mockResolvedValue({
+          ...sang,
+          startTime: t('11:00'),
+        });
         await service.update(10, { note: 'x' }, 99, adminAbility);
         expect(updatedData()).toMatchObject({
           note: 'x',
