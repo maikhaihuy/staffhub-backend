@@ -5,7 +5,8 @@
       "Bash(pnpm db:seed)"
     ],
     "additionalDirectories": [
-      "../staffhub-docs"
+      "../staffhub-docs",
+      "../staffhub-frontend"
     ]
   }
 }
