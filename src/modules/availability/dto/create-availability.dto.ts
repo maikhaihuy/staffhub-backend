@@ -1,8 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { AvailabilityStatus } from '@prisma/client';
 import {
   IsDateString,
-  IsEnum,
   IsInt,
   IsOptional,
   IsPositive,
@@ -29,11 +27,6 @@ export class CreateAvailabilityDto {
   @IsOptional()
   @IsDateString()
   endTime?: string;
-
-  @ApiPropertyOptional({ enum: AvailabilityStatus })
-  @IsOptional()
-  @IsEnum(AvailabilityStatus)
-  status?: AvailabilityStatus;
 
   @ApiPropertyOptional()
   @IsOptional()

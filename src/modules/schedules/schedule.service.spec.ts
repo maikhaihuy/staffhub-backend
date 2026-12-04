@@ -288,6 +288,8 @@ describe('SchedulesService', () => {
               employee: employeeRef(6, 'Bình'),
               availabilityId: null,
               status: WorkSlotStatus.SCHEDULED,
+              plannedStartTime: null,
+              plannedEndTime: null,
               note: null,
             },
             {
@@ -296,6 +298,8 @@ describe('SchedulesService', () => {
               employee: employeeRef(5, 'An'),
               availabilityId: 61,
               status: WorkSlotStatus.SCHEDULED,
+              plannedStartTime: new Date('2026-12-07T10:00:00.000Z'),
+              plannedEndTime: new Date('2026-12-07T12:00:00.000Z'),
               note: null,
             },
           ],
@@ -337,6 +341,14 @@ describe('SchedulesService', () => {
         'An',
         'Bình',
       ]);
+      expect(khung.assignments[0]).toMatchObject({
+        plannedStartTime: new Date('2026-12-07T10:00:00.000Z'),
+        plannedEndTime: new Date('2026-12-07T12:00:00.000Z'),
+      });
+      expect(khung.assignments[1]).toMatchObject({
+        plannedStartTime: null,
+        plannedEndTime: null,
+      });
       expect(khung.availabilities[0]).toMatchObject({
         employeeName: 'An',
         startTime: new Date('2026-12-07T10:00:00.000Z'),

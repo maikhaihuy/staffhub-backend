@@ -12,6 +12,8 @@ export class AssignmentMapper {
       subShiftId: assignment.subShiftId,
       availabilityId: assignment.availabilityId,
       assignedAt: assignment.assignedAt,
+      plannedStartTime: assignment.plannedStartTime,
+      plannedEndTime: assignment.plannedEndTime,
       actualStartTime: assignment.actualStartTime,
       actualEndTime: assignment.actualEndTime,
       status: assignment.status,

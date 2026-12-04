@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import {
   BadRequestException,
   ConflictException,
@@ -363,6 +363,215 @@ describe('AssignmentsService', () => {
       await expect(
         service.update(10, { note: 'đổi ghi chú' }, 99, adminAbility),
       ).resolves.toEqual({ id: 10 });
+    });
+  });
+  describe('planned window', () => {
+    const t = (hhmm: string, date = '2026-12-07') =>
+      new Date(`${date}T${hhmm}:00.000Z`);
+    const sang = {
+      id: 2,
+      startTime: t('08:00'),
+      endTime: t('12:00'),
+      isClosed: false,
+      masterShift: { branchId: 1, isClosed: false },
+    };
+    const trua = { ...sang, id: 4, startTime: t('12:00'), endTime: t('16:00') };
+    const createdData = () =>
+      (prisma.assignment as any).create.mock.calls[0][0].data;
+    const updatedData = () =>
+      (prisma.assignment as any).update.mock.calls[0][0].data;
+
+    beforeEach(() => {
+      (prisma.employee as any).findUnique.mockResolvedValue({ id: 1 });
+      (prisma.subShift as any).findUnique.mockResolvedValue(sang);
+      (prisma.assignment as any).create.mockImplementation(
+        ({ data }: { data: object }) => ({ id: 10, ...data }),
+      );
+      (prisma.assignment as any).update.mockImplementation(
+        ({ data }: { data: object }) => ({ id: 10, ...data }),
+      );
+    });
+
+    it('stores a window inside the khung and returns it', async () => {
+      const result = await service.create(
+        {
+          employeeId: 1,
+          subShiftId: 2,
+          plannedStartTime: '2026-12-07T10:00:00.000Z',
+          plannedEndTime: '2026-12-07T12:00:00.000Z',
+        },
+        99,
+        adminAbility,
+      );
+      expect(createdData()).toMatchObject({
+        plannedStartTime: t('10:00'),
+        plannedEndTime: t('12:00'),
+      });
+      expect(result).toMatchObject({
+        plannedStartTime: t('10:00'),
+        plannedEndTime: t('12:00'),
+      });
+    });
+
+    it('defaults to the whole khung (null/null)', async () => {
+      await service.create({ employeeId: 1, subShiftId: 2 }, 99, adminAbility);
+      expect(createdData()).toMatchObject({
+        plannedStartTime: null,
+        plannedEndTime: null,
+      });
+    });
+
+    it.each([
+      [
+        'outside the khung',
+        '07:00',
+        '12:00',
+        'Giờ dự kiến phải nằm trong khung',
+      ],
+      [
+        'start not before end',
+        '11:00',
+        '10:00',
+        'Giờ bắt đầu dự kiến phải trước giờ kết thúc',
+      ],
+      [
+        'only one bound',
+        '10:00',
+        null,
+        'Cần nhập cả giờ bắt đầu và giờ kết thúc dự kiến',
+      ],
+    ])('400s a window %s', async (_label, start, end, message) => {
+      await expect(
+        service.create(
+          {
+            employeeId: 1,
+            subShiftId: 2,
+            plannedStartTime: `2026-12-07T${start}:00.000Z`,
+            ...(end ? { plannedEndTime: `2026-12-07T${end}:00.000Z` } : {}),
+          },
+          99,
+          adminAbility,
+        ),
+      ).rejects.toThrow(new BadRequestException(message));
+      expect((prisma.assignment as any).create).not.toHaveBeenCalled();
+    });
+
+    describe('from an availability', () => {
+      beforeEach(() => {
+        (prisma.availability as any).findUnique.mockResolvedValue({
+          id: 3,
+          employeeId: 1,
+          subShiftId: 2,
+          startTime: t('10:00'),
+          endTime: t('12:00'),
+        });
+      });
+
+      it('copies the registered window when the body has none', async () => {
+        await service.create(
+          { employeeId: 1, subShiftId: 2, availabilityId: 3 },
+          99,
+          adminAbility,
+        );
+        expect(createdData()).toMatchObject({
+          plannedStartTime: t('10:00'),
+          plannedEndTime: t('12:00'),
+        });
+      });
+
+      it('lets the body override the registered window', async () => {
+        await service.create(
+          {
+            employeeId: 1,
+            subShiftId: 2,
+            availabilityId: 3,
+            plannedStartTime: '2026-12-07T09:00:00.000Z',
+            plannedEndTime: '2026-12-07T12:00:00.000Z',
+          },
+          99,
+          adminAbility,
+        );
+        expect(createdData()).toMatchObject({
+          plannedStartTime: t('09:00'),
+          plannedEndTime: t('12:00'),
+        });
+      });
+    });
+
+    describe('update', () => {
+      const existing = {
+        id: 10,
+        employeeId: 1,
+        subShiftId: 2,
+        availabilityId: null,
+        plannedStartTime: t('10:00'),
+        plannedEndTime: t('12:00'),
+      };
+      beforeEach(() => {
+        (prisma.assignment as any).findFirst.mockResolvedValue(existing);
+      });
+
+      it('clears the window with null/null', async () => {
+        await service.update(
+          10,
+          { plannedStartTime: null, plannedEndTime: null },
+          99,
+          adminAbility,
+        );
+        expect(updatedData()).toMatchObject({
+          plannedStartTime: null,
+          plannedEndTime: null,
+        });
+      });
+
+      it('keeps the window when other fields change', async () => {
+        await service.update(10, { note: 'x' }, 99, adminAbility);
+        expect(updatedData()).toMatchObject({
+          note: 'x',
+          plannedStartTime: t('10:00'),
+          plannedEndTime: t('12:00'),
+        });
+      });
+
+      it('clears the window when moving to another khung without times', async () => {
+        (prisma.subShift as any).findUnique.mockResolvedValue(trua);
+        await service.update(10, { subShiftId: 4 }, 99, adminAbility);
+        expect(updatedData()).toMatchObject({
+          subShiftId: 4,
+          plannedStartTime: null,
+          plannedEndTime: null,
+        });
+      });
+
+      it('validates new times against the new khung', async () => {
+        (prisma.subShift as any).findUnique.mockResolvedValue(trua);
+        await expect(
+          service.update(
+            10,
+            {
+              subShiftId: 4,
+              plannedStartTime: '2026-12-07T10:00:00.000Z',
+              plannedEndTime: '2026-12-07T12:00:00.000Z',
+            },
+            99,
+            adminAbility,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await service.update(
+          10,
+          {
+            subShiftId: 4,
+            plannedStartTime: '2026-12-07T14:00:00.000Z',
+            plannedEndTime: '2026-12-07T16:00:00.000Z',
+          },
+          99,
+          adminAbility,
+        );
+        expect(updatedData()).toMatchObject({
+          plannedStartTime: t('14:00'),
+          plannedEndTime: t('16:00'),
+        });
+      });
     });
   });
 });

@@ -21,6 +21,18 @@ export class WeekAssignmentDto {
   @ApiProperty({ enum: WorkSlotStatus })
   status!: WorkSlotStatus;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Planned start inside the khung; null = whole khung',
+  })
+  plannedStartTime!: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Planned end inside the khung; null = whole khung',
+  })
+  plannedEndTime!: Date | null;
+
   @ApiPropertyOptional({ nullable: true })
   note!: string | null;
 }

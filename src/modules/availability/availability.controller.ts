@@ -48,7 +48,7 @@ export class AvailabilityController {
   ) {
     return this.availabilityService.create(
       createAvailabilityDto,
-      currentUser.userId,
+      currentUser,
       ability,
     );
   }
@@ -156,6 +156,6 @@ export class AvailabilityController {
     @AuthenticatedUser() currentUser: AuthenticatedUserDto,
     @CaslAbility() ability: AppAbility,
   ) {
-    return this.availabilityService.remove(id, currentUser.userId, ability);
+    return this.availabilityService.remove(id, currentUser, ability);
   }
 }

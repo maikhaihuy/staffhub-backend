@@ -16,7 +16,12 @@ import { SubShiftType } from '@prisma/client';
  * check (404, not 403).
  *
  * Requires DATABASE_URL to point at a reachable, seeded database.
+ *
+ * Fixtures sit in a far-future week and every registering employee works at
+ * the khung's branch, so the staff registration rules
+ * (availability-deadline-and-planned-window) don't interfere.
  */
+const WORK_DATE = '2030-09-16'; // a Monday, registration open
 describe('Manager availability visibility (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -96,10 +101,10 @@ describe('Manager availability visibility (e2e)', () => {
       const masterShift = await prisma.masterShift.create({
         data: {
           branchId,
-          workDate: new Date('2026-09-14'),
+          workDate: new Date(WORK_DATE),
           title: `E2E ${label} Master Shift`,
-          startTime: new Date('2026-09-14T08:00:00Z'),
-          endTime: new Date('2026-09-14T17:00:00Z'),
+          startTime: new Date(`${WORK_DATE}T08:00:00Z`),
+          endTime: new Date(`${WORK_DATE}T17:00:00Z`),
           createdBy: 1,
           updatedBy: 1,
         },
@@ -109,8 +114,8 @@ describe('Manager availability visibility (e2e)', () => {
           masterShiftId: masterShift.id,
           title: `E2E ${label} Sub Shift`,
           type: SubShiftType.MAIN,
-          startTime: new Date('2026-09-14T08:00:00Z'),
-          endTime: new Date('2026-09-14T17:00:00Z'),
+          startTime: new Date(`${WORK_DATE}T08:00:00Z`),
+          endTime: new Date(`${WORK_DATE}T17:00:00Z`),
           createdBy: 1,
           updatedBy: 1,
         },
@@ -124,6 +129,12 @@ describe('Manager availability visibility (e2e)', () => {
     // the unique (employeeId, subShiftId) row seeded on subShiftBId.
     subShiftDeleteTestId = await buildSubShift(branchBId, 'Delete-Test');
 
+    // The dev employee registers on Branch A below, so it must work there
+    // (removed with the branch by cascade).
+    await prisma.employeeBranch.create({
+      data: { employeeId, branchId: branchAId },
+    });
+
     // A second employee, fully onboarded (password changed) so its token is
     // usable for ordinary routes (not blocked by ForcePasswordChangeGuard).
     const secondEmployeePhone = `0903${Date.now().toString().slice(-6)}`;
@@ -133,7 +144,7 @@ describe('Manager availability visibility (e2e)', () => {
       .send({
         fullName: 'E2E Availability Second Employee',
         phoneNumber: secondEmployeePhone,
-        branchIds: [branchAId],
+        branchIds: [branchAId, branchBId],
         primaryBranchId: branchAId,
       })
       .expect(201);
@@ -260,7 +271,7 @@ describe('Manager availability visibility (e2e)', () => {
   describe('Manager read scoping', () => {
     it('lists every employee’s availability for a branch it manages', async () => {
       const res = await request(app.getHttpServer())
-        .get(`/availability?date=2026-09-14&branchId=${branchAId}`)
+        .get(`/availability?date=${WORK_DATE}&branchId=${branchAId}`)
         .set('Authorization', `Bearer ${managerToken}`)
         .expect(200);
 
@@ -272,7 +283,7 @@ describe('Manager availability visibility (e2e)', () => {
 
     it('returns an empty list (not 403) for a branch it does not manage', async () => {
       const res = await request(app.getHttpServer())
-        .get(`/availability?date=2026-09-14&branchId=${branchBId}`)
+        .get(`/availability?date=${WORK_DATE}&branchId=${branchBId}`)
         .set('Authorization', `Bearer ${managerToken}`)
         .expect(200);
 
@@ -281,7 +292,7 @@ describe('Manager availability visibility (e2e)', () => {
 
     it('narrows to one sub-shift via subShiftId', async () => {
       const res = await request(app.getHttpServer())
-        .get(`/availability?date=2026-09-14&subShiftId=${subShiftAId}`)
+        .get(`/availability?date=${WORK_DATE}&subShiftId=${subShiftAId}`)
         .set('Authorization', `Bearer ${managerToken}`)
         .expect(200);
 
@@ -309,7 +320,7 @@ describe('Manager availability visibility (e2e)', () => {
   describe('Employee read scoping stays self-only regardless of query params', () => {
     it('omitting branchId returns only the caller’s own rows', async () => {
       const res = await request(app.getHttpServer())
-        .get('/availability?date=2026-09-14')
+        .get(`/availability?date=${WORK_DATE}`)
         .set('Authorization', `Bearer ${employeeToken}`)
         .expect(200);
 
@@ -321,7 +332,7 @@ describe('Manager availability visibility (e2e)', () => {
     it('supplying branchId/subShiftId for another employee’s row still returns only own rows', async () => {
       const res = await request(app.getHttpServer())
         .get(
-          `/availability?date=2026-09-14&branchId=${branchAId}&subShiftId=${subShiftAId}`,
+          `/availability?date=${WORK_DATE}&branchId=${branchAId}&subShiftId=${subShiftAId}`,
         )
         .set('Authorization', `Bearer ${employeeToken}`)
         .expect(200);

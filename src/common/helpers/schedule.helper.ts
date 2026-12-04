@@ -53,6 +53,13 @@ export function weekDates(weekStart: Date): Date[] {
   );
 }
 
+/** Monday (work date) of the week containing `workDate`. */
+export function weekStartOf(workDate: Date): Date {
+  const date = toWorkDate(workDate);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  return new Date(date.getTime() - daysSinceMonday * DAY_MS);
+}
+
 /** Sunday of the week starting at `weekStart`. */
 export function weekEnd(weekStart: Date): Date {
   return weekDates(weekStart)[6];
@@ -96,3 +103,23 @@ export const CLOSE_STAFFED_MESSAGE =
 /** 409 when assigning into a closed khung or a closed day. */
 export const ASSIGN_CLOSED_MESSAGE =
   'Khung đã nghỉ hoặc ngày đóng cửa, không thể phân ca';
+
+/**
+ * Staff registration errors (availability-deadline-and-planned-window).
+ * `details.code` is what `GlobalExceptionFilter` forwards, so the UI can
+ * branch on it instead of parsing the Vietnamese message.
+ */
+export const REGISTRATION_CLOSED = {
+  message: 'Đã hết hạn đăng ký ca của tuần này',
+  details: { code: 'REGISTRATION_CLOSED' },
+} as const;
+
+export const SHIFT_CLOSED = {
+  message: 'Khung đã nghỉ hoặc ngày đóng cửa, không thể đăng ký',
+  details: { code: 'SHIFT_CLOSED' },
+} as const;
+
+export const BRANCH_NOT_MEMBER = {
+  message: 'Bạn chỉ có thể đăng ký ca ở chi nhánh mình làm việc',
+  details: { code: 'BRANCH_NOT_MEMBER' },
+} as const;
