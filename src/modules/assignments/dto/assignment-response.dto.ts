@@ -17,6 +17,18 @@ export class AssignmentResponseDto {
   @ApiProperty()
   assignedAt!: Date;
 
+  @ApiProperty({
+    nullable: true,
+    description: 'Planned start inside the khung; null = whole khung',
+  })
+  plannedStartTime!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    description: 'Planned end inside the khung; null = whole khung',
+  })
+  plannedEndTime!: Date | null;
+
   @ApiProperty({ nullable: true })
   actualStartTime!: Date | null;
 

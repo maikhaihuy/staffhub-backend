@@ -532,18 +532,21 @@ model SubShift {
 }
 
 model Assignment {
-  id              Int            @id @default(autoincrement())
-  employeeId      Int
-  subShiftId      Int
-  availabilityId  Int?           @unique
-  employee        Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  subShift        SubShift       @relation(fields: [subShiftId], references: [id], onDelete: Cascade)
-  availability    Availability?  @relation(fields: [availabilityId], references: [id], onDelete: SetNull)
-  assignedAt      DateTime       @default(now())
-  actualStartTime DateTime?
-  actualEndTime   DateTime?
-  status          WorkSlotStatus @default(SCHEDULED)
-  note            String?
+  id               Int            @id @default(autoincrement())
+  employeeId       Int
+  subShiftId       Int
+  availabilityId   Int?           @unique
+  employee         Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  subShift         SubShift       @relation(fields: [subShiftId], references: [id], onDelete: Cascade)
+  availability     Availability?  @relation(fields: [availabilityId], references: [id], onDelete: SetNull)
+  assignedAt       DateTime       @default(now())
+  // Planned partial window inside the khung (floating wall-clock); both null = whole khung.
+  plannedStartTime DateTime?
+  plannedEndTime   DateTime?
+  actualStartTime  DateTime?
+  actualEndTime    DateTime?
+  status           WorkSlotStatus @default(SCHEDULED)
+  note             String?
 
   attendanceHistories AttendanceHistory[]
   leaveRequests       LeaveRequest[]

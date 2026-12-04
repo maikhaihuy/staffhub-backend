@@ -7,6 +7,7 @@ import {
   shopNow,
   weekDates,
   weekEnd,
+  weekStartOf,
 } from './schedule.helper';
 
 describe('schedule.helper', () => {
@@ -78,6 +79,23 @@ describe('schedule.helper', () => {
       expect(
         isRegistrationClosed(monday, null, new Date('2026-12-05T16:59:59Z')),
       ).toBe(false);
+    });
+  });
+
+  describe('weekStartOf', () => {
+    const monday = new Date('2026-12-07T00:00:00.000Z');
+    it('returns a Monday itself', () => {
+      expect(weekStartOf(monday)).toEqual(monday);
+    });
+    it('maps Wednesday and Sunday back to that Monday', () => {
+      expect(weekStartOf(new Date('2026-12-09T00:00:00.000Z'))).toEqual(monday);
+      expect(weekStartOf(new Date('2026-12-13T00:00:00.000Z'))).toEqual(monday);
+    });
+    it('ignores the time part and process TZ', () => {
+      expect(weekStartOf(new Date('2026-12-13T23:30:00.000Z'))).toEqual(monday);
+      expect(weekStartOf(new Date('2026-12-14T00:00:00.000Z'))).toEqual(
+        new Date('2026-12-14T00:00:00.000Z'),
+      );
     });
   });
 

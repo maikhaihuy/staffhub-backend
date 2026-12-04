@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '@modules/prisma/prisma.service';
 import { CreateAvailabilityDto } from './dto/create-availability.dto';
@@ -19,8 +20,28 @@ import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { subject } from '@casl/ability';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import { AuthenticatedUserDto } from '@modules/auth/dto/authenticated-user.dto';
+import {
+  BRANCH_NOT_MEMBER,
+  REGISTRATION_CLOSED,
+  SHIFT_CLOSED,
+  isEffectivelyClosed,
+  isRegistrationClosed,
+  weekStartOf,
+} from '@common/helpers/schedule.helper';
 
 const SUBJECT = 'availability';
+
+/** The khung a registration targets, with what the registration rules need. */
+const khungForRulesInclude = {
+  masterShift: {
+    select: { branchId: true, workDate: true, isClosed: true },
+  },
+} satisfies Prisma.SubShiftInclude;
+
+type KhungForRules = Prisma.SubShiftGetPayload<{
+  include: typeof khungForRulesInclude;
+}>;
 
 @Injectable()
 export class AvailabilityService {
@@ -44,9 +65,10 @@ export class AvailabilityService {
 
   async create(
     createAvailabilityDto: CreateAvailabilityDto,
-    currentUserId: number,
+    currentUser: AuthenticatedUserDto,
     ability: AppAbility,
   ): Promise<AvailabilityResponseDto> {
+    const currentUserId = currentUser.userId;
     const employee = await this.getCurrentUserEmployee(currentUserId);
 
     if (createAvailabilityDto.employeeId !== employee.id) {
@@ -55,12 +77,14 @@ export class AvailabilityService {
       );
     }
 
-    const subShift = await this.prisma.subShift.findUnique({
-      where: { id: createAvailabilityDto.subShiftId },
-    });
-    if (!subShift) {
-      throw new NotFoundException('Sub shift not found');
+    const subShift = await this.findKhungForRules(
+      createAvailabilityDto.subShiftId,
+    );
+    if (!currentUser.branches.includes(subShift.masterShift.branchId)) {
+      throw new ForbiddenException(BRANCH_NOT_MEMBER);
     }
+    this.assertKhungOpen(subShift);
+    await this.assertRegistrationOpen(subShift);
     this.validateCustomWindow(
       createAvailabilityDto.startTime,
       createAvailabilityDto.endTime,
@@ -79,7 +103,7 @@ export class AvailabilityService {
           endTime: createAvailabilityDto.endTime
             ? new Date(createAvailabilityDto.endTime)
             : undefined,
-          status: createAvailabilityDto.status ?? AvailabilityStatus.REGISTERED,
+          status: AvailabilityStatus.REGISTERED,
           note: createAvailabilityDto.note,
           createdBy: currentUserId,
           updatedBy: currentUserId,
@@ -184,11 +208,11 @@ export class AvailabilityService {
       );
     }
 
+    const subShift = await this.findKhungForRules(availability.subShiftId);
+    this.assertKhungOpen(subShift);
+    await this.assertRegistrationOpen(subShift);
+
     try {
-      const subShift = await this.prisma.subShift.findUnique({
-        where: { id: availability.subShiftId },
-      });
-      if (!subShift) throw new NotFoundException('Sub shift not found');
       this.validateCustomWindow(
         updateAvailabilityDto.startTime,
         updateAvailabilityDto.endTime,
@@ -240,9 +264,10 @@ export class AvailabilityService {
 
   async remove(
     id: number,
-    currentUserId: number,
+    currentUser: AuthenticatedUserDto,
     ability: AppAbility,
   ): Promise<{ message: string }> {
+    const currentUserId = currentUser.userId;
     const availability = await this.prisma.availability.findUnique({
       where: { id },
     });
@@ -253,6 +278,14 @@ export class AvailabilityService {
 
     if (!ability.can('delete', subject(SUBJECT, availability))) {
       throw new NotFoundException('Availability not found');
+    }
+
+    // Withdrawing one's own registration is bound by the deadline; an Admin
+    // removing someone else's row is not. A closed khung doesn't block it.
+    if (availability.employeeId === currentUser.employeeId) {
+      await this.assertRegistrationOpen(
+        await this.findKhungForRules(availability.subShiftId),
+      );
     }
 
     await this.prisma.availability.delete({
@@ -297,6 +330,42 @@ export class AvailabilityService {
     return canSeeAssignment
       ? row
       : { ...row, status: AvailabilityStatus.REGISTERED };
+  }
+
+  private async findKhungForRules(subShiftId: number): Promise<KhungForRules> {
+    const subShift = await this.prisma.subShift.findUnique({
+      where: { id: subShiftId },
+      include: khungForRulesInclude,
+    });
+    if (!subShift) throw new NotFoundException('Sub shift not found');
+    return subShift;
+  }
+
+  /** No registration on a Nghỉ khung or an Đóng cửa day. */
+  private assertKhungOpen(subShift: KhungForRules) {
+    if (isEffectivelyClosed(subShift)) {
+      throw new ConflictException(SHIFT_CLOSED);
+    }
+  }
+
+  /**
+   * Staff registration closes at the deadline of the week holding the
+   * khung's work date — the same value the week payload reports.
+   */
+  private async assertRegistrationOpen(subShift: KhungForRules) {
+    const { branchId, workDate } = subShift.masterShift;
+    const config = await this.prisma.branchScheduleConfig.findUnique({
+      where: { branchId },
+      select: { availabilityCloseHoursBefore: true },
+    });
+    if (
+      isRegistrationClosed(
+        weekStartOf(workDate),
+        config?.availabilityCloseHoursBefore,
+      )
+    ) {
+      throw new ConflictException(REGISTRATION_CLOSED);
+    }
   }
 
   private validateCustomWindow(

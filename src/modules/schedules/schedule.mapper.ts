@@ -50,6 +50,8 @@ export class ScheduleMapper {
               employeeName: a.employee.fullName,
               availabilityId: a.availabilityId,
               status: a.status,
+              plannedStartTime: a.plannedStartTime,
+              plannedEndTime: a.plannedEndTime,
               note: a.note,
             }),
           )

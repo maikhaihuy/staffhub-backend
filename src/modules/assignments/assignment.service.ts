@@ -35,6 +35,24 @@ import {
 
 const SUBJECT = 'assignments';
 
+type PlannedWindow = { start: Date | null; end: Date | null };
+
+const NO_WINDOW: PlannedWindow = { start: null, end: null };
+
+/** The body's planned pair, or undefined when it carries neither key. */
+function windowFromBody(dto: {
+  plannedStartTime?: string | null;
+  plannedEndTime?: string | null;
+}): PlannedWindow | undefined {
+  if (dto.plannedStartTime === undefined && dto.plannedEndTime === undefined) {
+    return undefined;
+  }
+  return {
+    start: dto.plannedStartTime ? new Date(dto.plannedStartTime) : null,
+    end: dto.plannedEndTime ? new Date(dto.plannedEndTime) : null,
+  };
+}
+
 @Injectable()
 export class AssignmentsService {
   constructor(
@@ -47,13 +65,19 @@ export class AssignmentsService {
     currentUserId: number,
     ability: AppAbility,
   ) {
-    const subShift = await this.validateCreate(dto);
+    const { subShift, availability } = await this.validateCreate(dto);
+    const planned =
+      windowFromBody(dto) ??
+      (availability?.startTime && availability.endTime
+        ? { start: availability.startTime, end: availability.endTime }
+        : NO_WINDOW);
     assertCanWrite(ability, 'create', SUBJECT, {
       subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
     });
     if (isEffectivelyClosed(subShift)) {
       throw new ConflictException(ASSIGN_CLOSED_MESSAGE);
     }
+    this.validatePlannedWindow(planned, subShift);
 
     try {
       const assignment = await this.prisma.$transaction(async (tx) => {
@@ -65,6 +89,8 @@ export class AssignmentsService {
             assignedAt: dto.assignedAt ? new Date(dto.assignedAt) : new Date(),
             status: dto.status ?? WorkSlotStatus.SCHEDULED,
             note: dto.note,
+            plannedStartTime: planned.start,
+            plannedEndTime: planned.end,
             createdBy: currentUserId,
             updatedBy: currentUserId,
           },
@@ -146,16 +172,15 @@ export class AssignmentsService {
     ability: AppAbility,
   ) {
     const existing = await this.findInScope(id, ability, 'update');
-    const subShift = await this.validateCreate({
+    const { subShift } = await this.validateCreate({
       employeeId: dto.employeeId ?? existing.employeeId,
       subShiftId: dto.subShiftId ?? existing.subShiftId,
       availabilityId:
         dto.availabilityId ?? existing.availabilityId ?? undefined,
     });
-    if (
-      dto.subShiftId !== undefined &&
-      dto.subShiftId !== existing.subShiftId
-    ) {
+    const movesKhung =
+      dto.subShiftId !== undefined && dto.subShiftId !== existing.subShiftId;
+    if (movesKhung) {
       assertCanWrite(ability, 'update', SUBJECT, {
         subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
       });
@@ -164,11 +189,23 @@ export class AssignmentsService {
       }
     }
 
+    // Body pair wins (null/null clears); a khung move without one clears
+    // the window, which belonged to the old khung; otherwise keep it.
+    const { plannedStartTime, plannedEndTime, ...rest } = dto;
+    const planned =
+      windowFromBody({ plannedStartTime, plannedEndTime }) ??
+      (movesKhung
+        ? NO_WINDOW
+        : { start: existing.plannedStartTime, end: existing.plannedEndTime });
+    this.validatePlannedWindow(planned, subShift);
+
     const updated = await this.prisma.assignment.update({
       where: { id },
       data: {
-        ...dto,
+        ...rest,
         assignedAt: dto.assignedAt ? new Date(dto.assignedAt) : undefined,
+        plannedStartTime: planned.start,
+        plannedEndTime: planned.end,
         updatedBy: currentUserId,
       },
       include: assignmentInclude,
@@ -355,7 +392,7 @@ export class AssignmentsService {
     ]);
     if (!employee) throw new NotFoundException('Employee not found');
     if (!subShift) throw new NotFoundException('Sub shift not found');
-    if (!dto.availabilityId) return subShift;
+    if (!dto.availabilityId) return { subShift, availability: null };
 
     const availability = await this.prisma.availability.findUnique({
       where: { id: dto.availabilityId },
@@ -369,7 +406,32 @@ export class AssignmentsService {
         'Availability must belong to the same employee and sub shift',
       );
     }
-    return subShift;
+    return { subShift, availability };
+  }
+
+  /** Both or neither, start < end, inside the khung (floating times). */
+  private validatePlannedWindow(
+    planned: PlannedWindow,
+    khung: { startTime: Date; endTime: Date },
+  ) {
+    const { start, end } = planned;
+    if (!start && !end) return;
+    if (!start || !end) {
+      throw new BadRequestException(
+        'Cần nhập cả giờ bắt đầu và giờ kết thúc dự kiến',
+      );
+    }
+    if (start.getTime() >= end.getTime()) {
+      throw new BadRequestException(
+        'Giờ bắt đầu dự kiến phải trước giờ kết thúc',
+      );
+    }
+    if (
+      start.getTime() < khung.startTime.getTime() ||
+      end.getTime() > khung.endTime.getTime()
+    ) {
+      throw new BadRequestException('Giờ dự kiến phải nằm trong khung');
+    }
   }
 
   /** Existing assignment the caller may `action` on; out of scope → 404. */

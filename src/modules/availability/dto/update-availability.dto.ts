@@ -1,6 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { AvailabilityStatus } from '@prisma/client';
-import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsDateString, IsOptional, IsString } from 'class-validator';
 
 export class UpdateAvailabilityDto {
   @ApiPropertyOptional({ example: '2023-01-01T08:00:00Z' })
@@ -12,11 +11,6 @@ export class UpdateAvailabilityDto {
   @IsOptional()
   @IsDateString()
   endTime?: string;
-
-  @ApiPropertyOptional({ enum: AvailabilityStatus })
-  @IsOptional()
-  @IsEnum(AvailabilityStatus)
-  status?: AvailabilityStatus;
 
   @ApiPropertyOptional()
   @IsOptional()
