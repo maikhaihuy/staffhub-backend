@@ -80,10 +80,12 @@ SHALL be rejected with `400`. A new availability SHALL always be `REGISTERED`; i
 
 ### Requirement: Assignment planned window
 An assignment SHALL carry an optional planned window `plannedStartTime`/`plannedEndTime`
-(floating wall-clock times; both null = the whole khung). `POST /assignments` and
-`PATCH /assignments/:id` SHALL accept both or neither; one without the other, start not before
-end, or a window outside the target khung SHALL be rejected with `400`. On `PATCH`, both `null`
-SHALL clear the window. The window SHALL appear in assignment responses and in the assignment
+(floating wall-clock times sent with a `Z` suffix; both null = the whole khung). `POST /assignments`
+and `PATCH /assignments/:id` SHALL accept both or neither; one without the other (including a lone
+`null`), a time with another offset, start not before end, or a window outside the target khung
+SHALL be rejected with `400`. On `PATCH`, both `null` SHALL clear the window. A stored window is
+validated only when the request sets it; a `PATCH` that does not touch it SHALL NOT fail because the
+khung's times changed since. The window SHALL appear in assignment responses and in the assignment
 entries of `GET /schedules/weeks/:weekStart`.
 
 #### Scenario: Planned window inside the khung
@@ -99,6 +101,11 @@ entries of `GET /schedules/weeks/:weekStart`.
 - **WHEN** the manager sends only `plannedStartTime`
 - **THEN** the system responds `400`
 
+#### Scenario: Unrelated edit after the khung was narrowed
+- **GIVEN** Bình's assignment has planned `10:00–12:00` and the manager later narrowed Sáng to `11:00–12:00`
+- **WHEN** the manager patches only the assignment's `note`
+- **THEN** the system responds `200` and the planned window is unchanged
+
 #### Scenario: Clear the window
 - **GIVEN** Bình's assignment has planned `10:00–12:00`
 - **WHEN** the manager patches it with `plannedStartTime: null, plannedEndTime: null`
@@ -106,8 +113,9 @@ entries of `GET /schedules/weeks/:weekStart`.
 
 ### Requirement: Planned window follows the registration
 When an assignment is created from an availability that has a custom window and the body carries
-no planned times, the system SHALL copy the availability's window into the planned window. Planned
-times in the body take precedence. When `PATCH /assignments/:id` moves the assignment to another
+no planned times, the system SHALL copy the availability's window into the planned window, unless
+that window no longer fits the khung (the khung was narrowed after registering), in which case the
+assignment gets the whole khung. Planned times in the body take precedence. When `PATCH /assignments/:id` moves the assignment to another
 khung without planned times in the body, the planned window SHALL be cleared.
 
 #### Scenario: Copy the registered window

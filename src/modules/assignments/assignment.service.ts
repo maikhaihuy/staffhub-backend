@@ -39,13 +39,21 @@ type PlannedWindow = { start: Date | null; end: Date | null };
 
 const NO_WINDOW: PlannedWindow = { start: null, end: null };
 
-/** The body's planned pair, or undefined when it carries neither key. */
+const PLANNED_BOTH_REQUIRED = 'Cần nhập cả giờ bắt đầu và giờ kết thúc dự kiến';
+
+/**
+ * The body's planned pair, or undefined when it carries neither key. Both
+ * keys must be sent together (values or both null); one alone → 400.
+ */
 function windowFromBody(dto: {
   plannedStartTime?: string | null;
   plannedEndTime?: string | null;
 }): PlannedWindow | undefined {
-  if (dto.plannedStartTime === undefined && dto.plannedEndTime === undefined) {
-    return undefined;
+  const hasStart = dto.plannedStartTime !== undefined;
+  const hasEnd = dto.plannedEndTime !== undefined;
+  if (!hasStart && !hasEnd) return undefined;
+  if (hasStart !== hasEnd) {
+    throw new BadRequestException(PLANNED_BOTH_REQUIRED);
   }
   return {
     start: dto.plannedStartTime ? new Date(dto.plannedStartTime) : null,
@@ -66,18 +74,24 @@ export class AssignmentsService {
     ability: AppAbility,
   ) {
     const { subShift, availability } = await this.validateCreate(dto);
-    const planned =
-      windowFromBody(dto) ??
-      (availability?.startTime && availability.endTime
+    // Body pair (validated below) wins; otherwise copy the registered
+    // window, falling back to the whole khung if the khung has since been
+    // narrowed so the window no longer fits.
+    const bodyWindow = windowFromBody(dto);
+    const registered: PlannedWindow =
+      availability?.startTime && availability.endTime
         ? { start: availability.startTime, end: availability.endTime }
-        : NO_WINDOW);
+        : NO_WINDOW;
+    const planned =
+      bodyWindow ??
+      (this.fitsKhung(registered, subShift) ? registered : NO_WINDOW);
     assertCanWrite(ability, 'create', SUBJECT, {
       subShift: { masterShift: { branchId: subShift.masterShift.branchId } },
     });
     if (isEffectivelyClosed(subShift)) {
       throw new ConflictException(ASSIGN_CLOSED_MESSAGE);
     }
-    this.validatePlannedWindow(planned, subShift);
+    if (bodyWindow) this.validatePlannedWindow(bodyWindow, subShift);
 
     try {
       const assignment = await this.prisma.$transaction(async (tx) => {
@@ -189,15 +203,18 @@ export class AssignmentsService {
       }
     }
 
-    // Body pair wins (null/null clears); a khung move without one clears
-    // the window, which belonged to the old khung; otherwise keep it.
+    // Body pair wins (null/null clears) and is validated against the final
+    // khung; a khung move without one clears the window, which belonged to
+    // the old khung; otherwise the stored pair is kept untouched (not
+    // re-validated: a khung narrowed later must not block unrelated edits).
     const { plannedStartTime, plannedEndTime, ...rest } = dto;
+    const bodyWindow = windowFromBody({ plannedStartTime, plannedEndTime });
+    if (bodyWindow) this.validatePlannedWindow(bodyWindow, subShift);
     const planned =
-      windowFromBody({ plannedStartTime, plannedEndTime }) ??
+      bodyWindow ??
       (movesKhung
         ? NO_WINDOW
         : { start: existing.plannedStartTime, end: existing.plannedEndTime });
-    this.validatePlannedWindow(planned, subShift);
 
     const updated = await this.prisma.assignment.update({
       where: { id },
@@ -409,6 +426,18 @@ export class AssignmentsService {
     return { subShift, availability };
   }
 
+  private fitsKhung(
+    planned: PlannedWindow,
+    khung: { startTime: Date; endTime: Date },
+  ): boolean {
+    return (
+      !planned.start ||
+      !planned.end ||
+      (planned.start.getTime() >= khung.startTime.getTime() &&
+        planned.end.getTime() <= khung.endTime.getTime())
+    );
+  }
+
   /** Both or neither, start < end, inside the khung (floating times). */
   private validatePlannedWindow(
     planned: PlannedWindow,
@@ -417,9 +446,7 @@ export class AssignmentsService {
     const { start, end } = planned;
     if (!start && !end) return;
     if (!start || !end) {
-      throw new BadRequestException(
-        'Cần nhập cả giờ bắt đầu và giờ kết thúc dự kiến',
-      );
+      throw new BadRequestException(PLANNED_BOTH_REQUIRED);
     }
     if (start.getTime() >= end.getTime()) {
       throw new BadRequestException(
