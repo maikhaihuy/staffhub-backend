@@ -41,16 +41,22 @@
       the same week still `200`. Verify: `pnpm test:e2e schedule-validation` green plus the
       existing e2e suite.
 
+## 3b. Seed
+
+- [x] 3b.1 `prisma/seed.ts` `seedDevStaffingConfig`: khung định mức Sáng 1 / Trưa 2 / Tối 1 and the
+      four QĐ-39 coverage rows (upsert by `note`, delete the old Sunday-peak row). Verify: `pnpm
+      db:seed` twice on the local DB → 4 rows, no duplicates. Rollback: revert + re-seed.
+
 ## 4. Docs and review
 
 - [x] 4.1 Repo `CLAUDE.md`: week validation endpoint, pure validator location, D5 config note.
       Verify: diff reviewed.
-- [ ] 4.2 `pnpm lint`, `pnpm test`, `tsc --noEmit`, `pnpm test:e2e` green; run `spec-reviewer` and
+- [x] 4.2 `pnpm lint`, `pnpm test`, `tsc --noEmit`, `pnpm test:e2e` green; run `spec-reviewer` and
       `code-reviewer`, fix findings, record both in `review.md`. Verify: output in the PR body.
 
 ## Workflow follow-up
 
-- Migration: none (rollback = revert). Seed: none.
+- Migration: none (rollback = revert). Seed: DEV staffing config changed → re-seed needed.
 - PR body: Summary / API changes (new endpoint, for Pippo via Blaise) / Migration (none) / Seed
   (none) / Review / How to test, plus a note for Blaise: NVL configuration per D5 for the import /
   parallel run, and B10 answered by `OVER_CAPACITY`.

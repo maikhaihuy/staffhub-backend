@@ -765,9 +765,9 @@ async function main() {
   });
 
   // Demo staffing config on the DEV branch, shaped like NVL (Google Sheets
-  // `Khung`/`Quy tắc` tabs): one all-day template with three khung of
-  // định mức 2, Sunday 10:00-16:00 needs 3 people, max 2 khung per employee
-  // per day. Dev-only sample — real branch data comes from the sheet import.
+  // `Khung`/`Quy tắc` tabs, QĐ-39): one all-day template with three khung
+  // (định mức Sáng 1 / Trưa 2 / Tối 1) plus coverage rows for the 10h and
+  // 18h second person and the Sunday rules, max 2 khung per employee per day. Dev-only sample — real branch data comes from the sheet import.
   // Times follow the floating wall-clock convention (UTC components).
   await seedDevStaffingConfig(devBranch.id, SYSTEM_USER_ID);
 
@@ -820,17 +820,19 @@ async function seedDevStaffingConfig(branchId: number, systemUserId: number) {
     },
   });
 
+  // QĐ-39: Sáng 1 người from 8h (the 10h person is a coverage row), Trưa 2,
+  // Tối 1 người from 16h (the 18h person is a coverage row).
   const khung = [
-    { name: 'Sáng', start: '08:00', end: '12:00', sortOrder: 0 },
-    { name: 'Trưa', start: '12:00', end: '16:00', sortOrder: 1 },
-    { name: 'Tối', start: '16:00', end: '21:30', sortOrder: 2 },
+    { name: 'Sáng', start: '08:00', end: '12:00', sortOrder: 0, required: 1 },
+    { name: 'Trưa', start: '12:00', end: '16:00', sortOrder: 1, required: 2 },
+    { name: 'Tối', start: '16:00', end: '21:30', sortOrder: 2, required: 1 },
   ];
   for (const k of khung) {
     const data = {
       type: SubShiftType.MAIN,
       startTime: wallClock(k.start),
       endTime: wallClock(k.end),
-      requiredHeadcount: 2,
+      requiredHeadcount: k.required,
       sortOrder: k.sortOrder,
       updatedBy: systemUserId,
     };
@@ -855,31 +857,64 @@ async function seedDevStaffingConfig(branchId: number, systemUserId: number) {
     }
   }
 
-  const SUNDAY_PEAK_NOTE = 'seed: Sunday peak (CN 10-16 cần 3 người)';
-  const peak = {
-    daysOfWeek: [0],
-    startTime: wallClock('10:00'),
-    endTime: wallClock('16:00'),
-    minHeadcount: 3,
-    updatedBy: systemUserId,
-  };
-  const existingPeak = await prisma.coverageRequirement.findFirst({
-    where: { branchId, note: SUNDAY_PEAK_NOTE },
+  // QĐ-39 coverage rows (0 = Sunday). Upserted by `note`; the pre-QĐ-39
+  // "CN 10-16 cần 3 người" row is removed (the 3rd person on Sunday 10-12
+  // is only a preference, QĐ-38 now soft).
+  await prisma.coverageRequirement.deleteMany({
+    where: { branchId, note: 'seed: Sunday peak (CN 10-16 cần 3 người)' },
   });
-  if (existingPeak) {
-    await prisma.coverageRequirement.update({
-      where: { id: existingPeak.id },
-      data: peak,
+  const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+  const rows = [
+    {
+      note: 'seed: QĐ-39 10-12 cần 2 người',
+      daysOfWeek: ALL_DAYS,
+      start: '10:00',
+      end: '12:00',
+      min: 2,
+    },
+    {
+      note: 'seed: QĐ-39 CN 08-10 cần 2 người',
+      daysOfWeek: [0],
+      start: '08:00',
+      end: '10:00',
+      min: 2,
+    },
+    {
+      note: 'seed: QĐ-39 CN 12-16 cần 3 người',
+      daysOfWeek: [0],
+      start: '12:00',
+      end: '16:00',
+      min: 3,
+    },
+    {
+      note: 'seed: QĐ-39 18-21:30 cần 2 người',
+      daysOfWeek: ALL_DAYS,
+      start: '18:00',
+      end: '21:30',
+      min: 2,
+    },
+  ];
+  for (const row of rows) {
+    const data = {
+      daysOfWeek: row.daysOfWeek,
+      startTime: wallClock(row.start),
+      endTime: wallClock(row.end),
+      minHeadcount: row.min,
+      updatedBy: systemUserId,
+    };
+    const existing = await prisma.coverageRequirement.findFirst({
+      where: { branchId, note: row.note },
     });
-  } else {
-    await prisma.coverageRequirement.create({
-      data: {
-        ...peak,
-        branchId,
-        note: SUNDAY_PEAK_NOTE,
-        createdBy: systemUserId,
-      },
-    });
+    if (existing) {
+      await prisma.coverageRequirement.update({
+        where: { id: existing.id },
+        data,
+      });
+    } else {
+      await prisma.coverageRequirement.create({
+        data: { ...data, branchId, note: row.note, createdBy: systemUserId },
+      });
+    }
   }
 }
 

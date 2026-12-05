@@ -46,7 +46,7 @@ timestamps (shop-local time in the UTC components, per `shift-time-convention`) 
 exclusive; `message` is Vietnamese and names the employee, khung, weekday + date and times, e.g.
 "Chưa đăng ký: An – Sáng T2 07/12", "Thiếu người: Sáng T2 07/12 08:00–10:00 có 1/2". Warnings SHALL
 be sorted by `date`, then by time (the khung start when `subShiftId` is set, else `from`, else start
-of day), then by `code`, then by `employeeId`.
+of day), then by `code`, then by `employeeId`, then by `from`.
 
 #### Scenario: Time-range warning
 - **WHEN** khung Trưa (12:00–16:00, định mức 2) on 2026-12-07 has only Chi
@@ -57,9 +57,11 @@ of day), then by `code`, then by `employeeId`.
 ### Requirement: Presence and closed days
 An assignment's employee SHALL count as present during its planned window, or during the whole
 khung when it has none, checked minute by minute. A closed day (Đóng cửa) and a closed khung
-(Nghỉ) SHALL produce no warnings and count nobody as present. Branch-wide checks (probation
-company, coverage) SHALL count each employee once however many khung they are assigned at that
-moment, and SHALL only consider minutes that fall inside at least one open khung of the day.
+(Nghỉ) SHALL produce no warnings and count nobody as present. An employee on or after their
+`terminationDate` SHALL NOT count towards headcount or coverage (they still get `TERMINATED`).
+Branch-wide checks (probation company, coverage) SHALL count each employee once however many khung
+they are assigned at that moment, and SHALL only consider minutes that fall inside at least one open
+khung of the day.
 
 #### Scenario: Closed khung
 - **GIVEN** Thursday's Tối is closed (Nghỉ)
@@ -69,10 +71,15 @@ moment, and SHALL only consider minutes that fall inside at least one open khung
 - **GIVEN** Saturday is closed (Đóng cửa)
 - **THEN** no warning has Saturday's date
 
+#### Scenario: Terminated employee does not fill a khung
+- **WHEN** Friday's Sáng (định mức 2) has An and Em, and Friday is Em's `terminationDate`
+- **THEN** a `TERMINATED` warning names Em, and one `UNDER_HEADCOUNT` 08:00–12:00 "có 1/2" is reported
+
 ### Requirement: Registration rules
 For every assignment on an open khung the system SHALL report `NOT_REGISTERED` when the employee has
 no registration (availability) for that khung, and `OUTSIDE_REGISTERED_WINDOW` when the
-registration has a custom window and the employee's present window goes outside it.
+registration has a custom window and the employee's present window goes outside it. A cancelled
+registration (status `CANCELLED`) SHALL count as no registration.
 
 #### Scenario: Registered whole khung
 - **WHEN** An and Chi are assigned Sáng Monday and both registered it without a window
@@ -110,14 +117,19 @@ An employee is in probation on a date when `probationStartDate ≤ date` and eit
 `officialStartDate` is not set or `date < officialStartDate`. Any other employee who is not
 terminated on that date counts as "nhân viên chính thức". For each probation employee present on a
 date, the system SHALL report `PROBATION_WITHOUT_OFFICIAL` for each maximal period of their presence
-during which no nhân viên chính thức is present at the branch, with `from`/`to` = that period.
+during which no nhân viên chính thức is present at the branch, with `from`/`to` = that period. The
+rule is the same for every branch; its message SHALL end with "(quản lý đứng kèm?)", since at Tân
+Tạo the manager may stand in without being on the plan (TT-13, Q6).
 
 #### Scenario: Probation alone until 18:00
-- **WHEN** Dung (in probation) is assigned Tuesday's Tối (16:00–21:30) and An only from 18:00
-- **THEN** a `PROBATION_WITHOUT_OFFICIAL` warning names Dung with `from` 16:00 and `to` 18:00
+- **GIVEN** Tối 16:00–21:30 with định mức 1 and coverage 18:00–21:30 ≥ 2
+- **WHEN** Dung (in probation) is assigned Tuesday's Tối and An only from 18:00
+- **THEN** exactly one warning: `PROBATION_WITHOUT_OFFICIAL` for Dung, `from` 16:00, `to` 18:00,
+  message "Thử việc không có nhân viên chính thức đi kèm: Dung 16:00–18:00 T3 08/12 (quản lý đứng kèm?)"
 
 #### Scenario: Accompanied the whole time
-- **WHEN** a probation employee works Sáng 08:00–12:00 with a nhân viên chính thức also 08:00–12:00
+- **WHEN** a probation employee works Sáng 08:00–12:00 while a nhân viên chính thức is present at the
+  branch 08:00–12:00 (in any khung)
 - **THEN** no `PROBATION_WITHOUT_OFFICIAL` warning is reported
 
 ### Requirement: Headcount, coverage and capacity
@@ -127,34 +139,41 @@ maximal period of the khung during which the number of its present employees is 
 the branch whose `daysOfWeek` contains the date's weekday (0 = Sunday), the system SHALL report
 `UNDER_COVERAGE` in the same way for the branch-wide present count against `minHeadcount`. For each
 open khung with `maxAssignments`, the system SHALL report `OVER_CAPACITY` when it has more
-assignments than `maxAssignments`.
+assignments than `maxAssignments`. Branch-specific staffing such as NVL's staggered starts (QĐ-39)
+SHALL be expressed only through these two settings, never through branch-specific rules.
 
 #### Scenario: Khung short all along
 - **WHEN** Monday's Trưa (định mức 2) has only Chi
 - **THEN** one `UNDER_HEADCOUNT` 12:00–16:00 "có 1/2"
 
-#### Scenario: Partial window leaves a gap
-- **WHEN** Thursday's Sáng (08:00–12:00, định mức 2) has An whole khung and Bình planned 10:00–12:00
-- **THEN** one `UNDER_HEADCOUNT` 08:00–10:00 "có 1/2"
-
 #### Scenario: Gaps with different counts
-- **WHEN** Tuesday's Tối (16:00–21:30, định mức 2) has Dung whole khung and An from 18:00
+- **WHEN** a khung 16:00–21:30 with định mức 2 has Dung the whole khung and An from 18:00
 - **THEN** one `UNDER_HEADCOUNT` 16:00–18:00 "có 1/2" and nothing for 18:00–21:30
 
-#### Scenario: Sunday peak covered
-- **GIVEN** coverage Sunday 10:00–16:00 ≥ 3
-- **WHEN** Sunday's Sáng has An, Chi and Bình 10:00–12:00 and Trưa has An, Chi and Em
-- **THEN** no `UNDER_COVERAGE` warning
+#### Scenario: Staggered morning (QĐ-39 configuration)
+- **GIVEN** Sáng 08:00–12:00 with định mức 1 and coverage every day 10:00–12:00 ≥ 2
+- **WHEN** Monday's Sáng has An the whole khung and Chi 10:00–12:00
+- **THEN** no warning; with only An, one `UNDER_COVERAGE` 10:00–12:00 "có 1/2"
 
-#### Scenario: Sunday peak short
-- **WHEN** Bình is removed from Sunday's Sáng
-- **THEN** one `UNDER_COVERAGE` 10:00–12:00 "có 2/3"
+#### Scenario: Staggered evening (QĐ-39 configuration)
+- **GIVEN** Tối 16:00–21:30 with định mức 1 and coverage every day 18:00–21:30 ≥ 2
+- **WHEN** Tuesday's Tối has An the whole khung and Giang 18:00–21:30
+- **THEN** no warning; with only An, one `UNDER_COVERAGE` 18:00–21:30 "có 1/2"
+
+#### Scenario: Sunday covered (QĐ-39 configuration)
+- **GIVEN** khung định mức Sáng 1 / Trưa 2 / Tối 1 and coverage every day 10:00–12:00 ≥ 2, Sunday
+  08:00–10:00 ≥ 2, Sunday 12:00–16:00 ≥ 3, every day 18:00–21:30 ≥ 2
+- **WHEN** Sunday's Sáng has An + Chi, Trưa An + Chi + Hà, Tối Bình + Giang 18:00–21:30
+- **THEN** no warning (a third person on 10–12 is only a preference and is not checked)
+
+#### Scenario: Sunday afternoon short
+- **WHEN** Hà is removed from Sunday's Trưa
+- **THEN** one `UNDER_COVERAGE` 12:00–16:00 "có 2/3"
+
+#### Scenario: Sunday morning alone
+- **WHEN** Sunday's Sáng has only An
+- **THEN** `UNDER_COVERAGE` 08:00–10:00 "có 1/2" and `UNDER_COVERAGE` 10:00–12:00 "có 1/2"
 
 #### Scenario: Over capacity
 - **WHEN** a khung with `maxAssignments` 2 has three assignments
 - **THEN** one `OVER_CAPACITY` warning for that khung
-
-#### Scenario: Staggered staffing expressed as configuration
-- **GIVEN** Sáng 08:00–12:00 with `requiredHeadcount` 1 and coverage Monday–Saturday 10:00–12:00 ≥ 2
-- **WHEN** Monday's Sáng has Nhi whole khung and Linh 10:00–12:00
-- **THEN** no `UNDER_HEADCOUNT` and no `UNDER_COVERAGE` warning for Monday morning

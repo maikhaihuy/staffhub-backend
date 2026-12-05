@@ -120,8 +120,10 @@ const lines = (warnings: ScheduleWarning[]) =>
   warnings.map((w) => `${w.code} | ${w.message}`);
 
 // ---------------------------------------------------------------------------
-// Brief acceptance — NVL Sáng 8–12, Trưa 12–16, Tối 16–21:30, định mức 2;
-// CN 10–16 ≥ 3; max 2 khung/day. Week of Monday 2026-12-07.
+// Brief acceptance — NVL Sáng 8–12, Trưa 12–16, Tối 16–21:30 configured per
+// QĐ-39 (brief "Headcount rules"): định mức Sáng 1 / Trưa 2 / Tối 1;
+// coverage every day 10–12 ≥ 2 and 18–21:30 ≥ 2, Sunday 08–10 ≥ 2 and
+// 12–16 ≥ 3; max 2 khung/day. Week of Monday 2026-12-07.
 // ---------------------------------------------------------------------------
 
 const An = emp(1, 'An');
@@ -129,28 +131,56 @@ const Binh = emp(2, 'Bình');
 const Chi = emp(3, 'Chi');
 const Dung = emp(4, 'Dung', { probationStartDate: day0('2026-12-01') });
 const Em = emp(5, 'Em', { terminationDate: day0('2026-12-11') });
+const Giang = emp(6, 'Giang');
+const Ha = emp(7, 'Hà');
 
-const SANG = { title: 'Sáng', start: '08:00', end: '12:00', required: 2 };
-const TRUA = { title: 'Trưa', start: '12:00', end: '16:00', required: 2 };
-const TOI = { title: 'Tối', start: '16:00', end: '21:30', required: 2 };
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const QD39_COVERAGE = [
+  coverage(ALL_DAYS, '10:00', '12:00', 2),
+  coverage([0], '08:00', '10:00', 2),
+  coverage([0], '12:00', '16:00', 3),
+  coverage(ALL_DAYS, '18:00', '21:30', 2),
+];
+const S1 = { title: 'Sáng', start: '08:00', end: '12:00', required: 1 };
+const T2 = { title: 'Trưa', start: '12:00', end: '16:00', required: 2 };
+const O1 = { title: 'Tối', start: '16:00', end: '21:30', required: 1 };
+const ten: [string, string] = ['10:00', '12:00'];
+const late: [string, string] = ['18:00', '21:30'];
 
-const nvlBrief = (days: ValidationDay[]): WeekValidationInput => ({
+const qd39 = (days: ValidationDay[]): WeekValidationInput => ({
   maxKhungPerDay: 2,
-  coverage: [coverage([0], '10:00', '16:00', 3)],
+  coverage: QD39_COVERAGE,
   days,
 });
 
-describe('validateWeek — brief acceptance', () => {
-  it('Mon: Sáng An + Chi registered → nothing; Trưa only Chi → UNDER_HEADCOUNT 1/2', () => {
+describe('validateWeek — brief acceptance (QĐ-39 config)', () => {
+  it('Mon Sáng: An whole + Chi 10-12 → no warning', () => {
     const result = validateWeek(
-      nvlBrief([
-        day('2026-12-07', [
-          { ...SANG, slots: [s(An), s(Chi)] },
-          { ...TRUA, slots: [s(Chi)] },
-        ]),
-      ]),
+      qd39([day('2026-12-07', [{ ...S1, slots: [s(An), s(Chi, ten)] }])]),
     );
+    expect(result).toEqual([]);
+  });
 
+  it('Mon Sáng only An → UNDER_COVERAGE 10:00–12:00 có 1/2', () => {
+    const result = validateWeek(
+      qd39([day('2026-12-07', [{ ...S1, slots: [s(An)] }])]),
+    );
+    expect(result).toEqual([
+      {
+        level: 'hard',
+        code: 'UNDER_COVERAGE',
+        date: '2026-12-07',
+        from: '2026-12-07T10:00:00.000Z',
+        to: '2026-12-07T12:00:00.000Z',
+        message: 'Thiếu người giờ cao điểm: T2 07/12 10:00–12:00 có 1/2',
+      },
+    ]);
+  });
+
+  it('Mon Trưa only Chi → UNDER_HEADCOUNT 12:00–16:00 có 1/2', () => {
+    const result = validateWeek(
+      qd39([day('2026-12-07', [{ ...T2, slots: [s(Chi)] }])]),
+    );
     expect(result).toEqual([
       {
         level: 'hard',
@@ -164,18 +194,28 @@ describe('validateWeek — brief acceptance', () => {
     ]);
   });
 
-  it('Tue: Dung (probation) alone on Tối until An arrives at 18:00', () => {
+  it('Tue Tối: An whole + Giang 18-21:30 → no warning; only An → UNDER_COVERAGE 18:00–21:30 có 1/2', () => {
+    expect(
+      validateWeek(
+        qd39([day('2026-12-08', [{ ...O1, slots: [s(An), s(Giang, late)] }])]),
+      ),
+    ).toEqual([]);
+    expect(
+      lines(
+        validateWeek(qd39([day('2026-12-08', [{ ...O1, slots: [s(An)] }])])),
+      ),
+    ).toEqual([
+      'UNDER_COVERAGE | Thiếu người giờ cao điểm: T3 08/12 18:00–21:30 có 1/2',
+    ]);
+  });
+
+  it('Tue Tối: Dung (probation) whole + An 18-21:30 → PROBATION 16:00–18:00, no headcount warning', () => {
     const result = validateWeek(
-      nvlBrief([
-        day('2026-12-08', [
-          { ...TOI, slots: [s(Dung), s(An, ['18:00', '21:30'])] },
-        ]),
-      ]),
+      qd39([day('2026-12-08', [{ ...O1, slots: [s(Dung), s(An, late)] }])]),
     );
 
     expect(lines(result)).toEqual([
-      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 16:00–18:00 T3 08/12',
-      'UNDER_HEADCOUNT | Thiếu người: Tối T3 08/12 16:00–18:00 có 1/2',
+      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 16:00–18:00 T3 08/12 (quản lý đứng kèm?)',
     ]);
     expect(result[0]).toMatchObject({
       employeeId: Dung.id,
@@ -187,11 +227,11 @@ describe('validateWeek — brief acceptance', () => {
 
   it('Wed: An on Sáng, Trưa and Tối → exactly one MAX_KHUNG_PER_DAY', () => {
     const result = validateWeek(
-      nvlBrief([
+      qd39([
         day('2026-12-09', [
-          { ...SANG, slots: [s(An), s(Chi)] },
-          { ...TRUA, slots: [s(An), s(Chi)] },
-          { ...TOI, slots: [s(An), s(Binh)] },
+          { ...S1, slots: [s(An), s(Chi)] },
+          { ...T2, slots: [s(An), s(Chi)] },
+          { ...O1, slots: [s(An), s(Binh)] },
         ]),
       ]),
     );
@@ -207,39 +247,32 @@ describe('validateWeek — brief acceptance', () => {
     ]);
   });
 
-  it('Thu: Bình registered 10-12 but assigned the whole Sáng → OUTSIDE_REGISTERED_WINDOW', () => {
-    const result = validateWeek(
-      nvlBrief([
-        day('2026-12-10', [
-          { ...SANG, slots: [s(An), s(Binh, undefined, ['10:00', '12:00'])] },
-        ]),
-      ]),
-    );
-
-    expect(lines(result)).toEqual([
+  it('Thu: Bình registered 10-12, assigned whole Sáng → OUTSIDE_REGISTERED_WINDOW; planned 10-12 → none', () => {
+    expect(
+      lines(
+        validateWeek(
+          qd39([
+            day('2026-12-10', [
+              { ...S1, slots: [s(An), s(Binh, undefined, ten)] },
+            ]),
+          ]),
+        ),
+      ),
+    ).toEqual([
       'OUTSIDE_REGISTERED_WINDOW | Ngoài giờ đăng ký: Bình – Sáng T5 10/12 (đăng ký 10:00–12:00, xếp 08:00–12:00)',
     ]);
-  });
-
-  it('Thu: planned 10-12 inside the registration → no window warning, Sáng short 08:00–10:00', () => {
-    const result = validateWeek(
-      nvlBrief([
-        day('2026-12-10', [
-          { ...SANG, slots: [s(An), s(Binh, ['10:00', '12:00'])] },
-        ]),
-      ]),
-    );
-
-    expect(lines(result)).toEqual([
-      'UNDER_HEADCOUNT | Thiếu người: Sáng T5 10/12 08:00–10:00 có 1/2',
-    ]);
+    expect(
+      validateWeek(
+        qd39([day('2026-12-10', [{ ...S1, slots: [s(An), s(Binh, ten)] }])]),
+      ),
+    ).toEqual([]);
   });
 
   it('Fri: Em assigned without registration on their termination date → NOT_REGISTERED + TERMINATED', () => {
     const result = validateWeek(
-      nvlBrief([
+      qd39([
         day('2026-12-11', [
-          { ...SANG, slots: [s(An), s(Em, undefined, 'none')] },
+          { ...S1, slots: [s(An), s(Chi), s(Em, undefined, 'none')] },
         ]),
       ]),
     );
@@ -253,53 +286,68 @@ describe('validateWeek — brief acceptance', () => {
 
   it('Fri: the day before termination is fine', () => {
     const result = validateWeek(
-      nvlBrief([day('2026-12-10', [{ ...SANG, slots: [s(An), s(Em)] }])]),
+      qd39([day('2026-12-10', [{ ...S1, slots: [s(An), s(Em)] }])]),
     );
+    // Em still counts on 10/12: An + Em cover 10–12.
     expect(result).toEqual([]);
   });
 
-  const sunday = (sangSlots: Slot[]) =>
+  const sunday = (trua: Slot[]) =>
     day('2026-12-13', [
-      { ...SANG, slots: sangSlots },
-      { ...TRUA, slots: [s(An), s(Chi), s(Em)] },
+      { ...S1, slots: [s(An), s(Chi)] },
+      { ...T2, slots: trua },
+      { ...O1, slots: [s(Binh), s(Giang, late)] },
     ]);
 
-  it('Sun: Sáng An + Chi + Bình 10-12, Trưa An + Chi + Em → no UNDER_COVERAGE', () => {
-    const result = validateWeek(
-      nvlBrief([sunday([s(An), s(Chi), s(Binh, ['10:00', '12:00'])])]),
-    );
-    // Em's termination (Fri 11/12) is not what this scenario is about.
-    expect(result.filter((w) => w.code !== 'TERMINATED')).toEqual([]);
+  it('Sun: Sáng An + Chi, Trưa An + Chi + Hà, Tối Bình + Giang 18-21:30 → no warning (3rd person on 10–12 only a preference)', () => {
+    expect(validateWeek(qd39([sunday([s(An), s(Chi), s(Ha)])]))).toEqual([]);
   });
 
-  it('Sun: without Bình → UNDER_COVERAGE 10:00–12:00 có 2/3', () => {
-    const result = validateWeek(nvlBrief([sunday([s(An), s(Chi)])]));
+  it('Sun: without Hà → UNDER_COVERAGE 12:00–16:00 có 2/3', () => {
+    expect(lines(validateWeek(qd39([sunday([s(An), s(Chi)])])))).toEqual([
+      'UNDER_COVERAGE | Thiếu người giờ cao điểm: CN 13/12 12:00–16:00 có 2/3',
+    ]);
+  });
 
-    expect(result.filter((w) => w.code === 'UNDER_COVERAGE')).toEqual([
-      {
-        level: 'hard',
-        code: 'UNDER_COVERAGE',
-        date: '2026-12-13',
-        from: '2026-12-13T10:00:00.000Z',
-        to: '2026-12-13T12:00:00.000Z',
-        message: 'Thiếu người giờ cao điểm: CN 13/12 10:00–12:00 có 2/3',
-      },
+  it('Sun Sáng only An → UNDER_COVERAGE 08:00–10:00 and 10:00–12:00 có 1/2', () => {
+    expect(
+      lines(
+        validateWeek(qd39([day('2026-12-13', [{ ...S1, slots: [s(An)] }])])),
+      ),
+    ).toEqual([
+      'UNDER_COVERAGE | Thiếu người giờ cao điểm: CN 13/12 08:00–10:00 có 1/2',
+      'UNDER_COVERAGE | Thiếu người giờ cao điểm: CN 13/12 10:00–12:00 có 1/2',
     ]);
   });
 
   it('Thu Tối closed (Nghỉ) and Sat closed (Đóng cửa) → no warnings for them', () => {
     const result = validateWeek(
-      nvlBrief([
+      qd39([
         day('2026-12-10', [
-          { ...SANG, slots: [s(An), s(Chi)] },
-          { ...TRUA, slots: [s(An), s(Chi)] },
-          { ...TOI, closed: true },
+          { ...S1, slots: [s(An), s(Chi)] },
+          { ...T2, slots: [s(An), s(Chi)] },
+          { ...O1, closed: true },
         ]),
-        day('2026-12-12', [SANG, TRUA, TOI], true),
+        day('2026-12-12', [S1, T2, O1], true),
       ]),
     );
     expect(result).toEqual([]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Generic config used by the rule-detail tests below: định mức 2–2–2,
+// Sunday 10–16 ≥ 3, max 2 khung/day.
+// ---------------------------------------------------------------------------
+
+const SANG = { title: 'Sáng', start: '08:00', end: '12:00', required: 2 };
+const TRUA = { title: 'Trưa', start: '12:00', end: '16:00', required: 2 };
+const TOI = { title: 'Tối', start: '16:00', end: '21:30', required: 2 };
+
+const nvlBrief = (days: ValidationDay[]): WeekValidationInput => ({
+  maxKhungPerDay: 2,
+  coverage: [coverage([0], '10:00', '16:00', 3)],
+  days,
 });
 
 // ---------------------------------------------------------------------------
@@ -348,8 +396,8 @@ describe('validateWeek — rule details', () => {
       ]),
     );
     expect(lines(result)).toEqual([
-      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 08:00–10:00 T2 07/12',
-      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 11:00–12:00 T2 07/12',
+      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 08:00–10:00 T2 07/12 (quản lý đứng kèm?)',
+      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Dung 11:00–12:00 T2 07/12 (quản lý đứng kèm?)',
     ]);
   });
 
@@ -390,6 +438,16 @@ describe('validateWeek — rule details', () => {
       ]),
     );
     expect(result).toEqual([]);
+  });
+
+  it('someone past their last day does not count towards headcount or coverage', () => {
+    const result = validateWeek(
+      nvlBrief([day('2026-12-11', [{ ...SANG, slots: [s(An), s(Em)] }])]),
+    );
+    expect(lines(result)).toEqual([
+      'TERMINATED | Đã nghỉ việc: Em – Sáng T6 11/12 (nghỉ từ 11/12)',
+      'UNDER_HEADCOUNT | Thiếu người: Sáng T6 11/12 08:00–12:00 có 1/2',
+    ]);
   });
 
   it('a person in two overlapping khung is counted once branch-wide', () => {
@@ -488,9 +546,8 @@ describe('validateWeek — rule details', () => {
 
 // ---------------------------------------------------------------------------
 // Golden week 1 — NVL 30/11–06/12/2026 (`Lịch kế hoạch`, published), names
-// replaced. Configured per QĐ-39 (design D5): định mức Sáng 1 / Trưa 2 /
-// Tối 1; coverage T2–T7 10–12 ≥ 2, every day 18–21:30 ≥ 2, CN 8–16 ≥ 2,
-// CN 10–16 ≥ 3. Registrations assumed to match the plan.
+// replaced. Configured per QĐ-39 (`QD39_COVERAGE`, design D5).
+// Registrations assumed to match the plan.
 // ---------------------------------------------------------------------------
 
 describe('validateWeek — golden week NVL 30/11–06/12/2026', () => {
@@ -504,20 +561,13 @@ describe('validateWeek — golden week NVL 30/11–06/12/2026', () => {
     'Kim',
   ].map((name, i) => emp(100 + i, name));
 
-  const sang = (slots: Slot[]) => ({ ...SANG, required: 1, slots });
-  const trua = (slots: Slot[]) => ({ ...TRUA, required: 2, slots });
-  const toi = (slots: Slot[]) => ({ ...TOI, required: 1, slots });
-  const late: [string, string] = ['18:00', '21:30'];
-  const ten: [string, string] = ['10:00', '12:00'];
+  const sang = (slots: Slot[]) => ({ ...S1, slots });
+  const trua = (slots: Slot[]) => ({ ...T2, slots });
+  const toi = (slots: Slot[]) => ({ ...O1, slots });
 
   const input: WeekValidationInput = {
     maxKhungPerDay: 2,
-    coverage: [
-      coverage([1, 2, 3, 4, 5, 6], '10:00', '12:00', 2),
-      coverage([0, 1, 2, 3, 4, 5, 6], '18:00', '21:30', 2),
-      coverage([0], '08:00', '16:00', 2),
-      coverage([0], '10:00', '16:00', 3),
-    ],
+    coverage: QD39_COVERAGE,
     days: [
       day('2026-11-30', [
         sang([s(Hoa)]),
@@ -565,8 +615,8 @@ describe('validateWeek — golden week NVL 30/11–06/12/2026', () => {
       // Not in the sheet (it counted 2 people): both came at 9h, so nobody
       // opens the shop 08:00–09:00.
       'UNDER_HEADCOUNT | Thiếu người: Sáng T7 05/12 08:00–09:00 có 0/1',
-      // QĐ-39: the third Sunday person came at 12h — "báo quản lý".
-      'UNDER_COVERAGE | Thiếu người giờ cao điểm: CN 06/12 10:00–12:00 có 2/3',
+      // CN 10–12 with 2 people: the 3rd person from 10h is only a preference
+      // (QĐ-39), not checked.
       // Sheet: "Tối thiếu 2." — khung minimum and the 18h coverage.
       'UNDER_HEADCOUNT | Thiếu người: Tối CN 06/12 16:00–21:30 có 0/1',
       'UNDER_COVERAGE | Thiếu người giờ cao điểm: CN 06/12 18:00–21:30 có 0/2',
@@ -681,11 +731,14 @@ describe('validateWeek — golden week Tân Tạo 17/11–23/11/2026', () => {
     ],
   };
 
+  // The sheet's "Cảnh báo" column only counted heads per khung: it had no
+  // warning for this week except "Chiều thiếu 1." on T5 19/11. Every other
+  // line below is a difference, explained where it is not the same pattern.
   it('reports khung gaps by the minute and the probation rule the sheet never checked', () => {
     expect(lines(validateWeek(input))).toEqual([
       // Sheet: no warning. Bích (probation) opened alone until Quang (Giữa)
       // came — 9h in reality, 10h after clipping.
-      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Bích 08:00–10:00 T3 17/11',
+      'PROBATION_WITHOUT_OFFICIAL | Thử việc không có nhân viên chính thức đi kèm: Bích 08:00–10:00 T3 17/11 (quản lý đứng kèm?)',
       // Sheet counted heads per khung; minute by minute Long left Chiều at
       // 16h and Trang came to Tối at 17h.
       'UNDER_HEADCOUNT | Thiếu người: Chiều T3 17/11 16:00–17:00 có 0/1',

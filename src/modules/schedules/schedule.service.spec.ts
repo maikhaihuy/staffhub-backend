@@ -545,9 +545,12 @@ describe('SchedulesService', () => {
       expect(query.include.subShifts.include.assignments.where).toEqual(
         accessibleWhere(managerOfNvl, 'read', 'assignments'),
       );
-      expect(query.include.subShifts.include.availabilities.where).toEqual(
-        accessibleWhere(managerOfNvl, 'read', 'availability'),
-      );
+      expect(query.include.subShifts.include.availabilities.where).toEqual({
+        AND: [
+          accessibleWhere(managerOfNvl, 'read', 'availability'),
+          { status: { not: AvailabilityStatus.CANCELLED } },
+        ],
+      });
       expect(prisma.coverageRequirement.findMany).toHaveBeenCalledWith({
         where: { branchId: NVL },
       });
@@ -603,12 +606,15 @@ describe('SchedulesService', () => {
         await service.validateWeek('2026-12-07', NVL, managerOfNvl)
       ).map((w) => `${w.code} ${w.employeeId ?? ''}`);
 
+      // Em (terminated) is not counted: each khung has 1/2, coverage 1/3.
       expect(codes).toEqual([
         'MAX_KHUNG_PER_DAY 5',
         'MAX_KHUNG_PER_DAY 6',
         'TERMINATED 6',
+        'UNDER_HEADCOUNT ',
         'UNDER_COVERAGE ',
         'TERMINATED 6',
+        'UNDER_HEADCOUNT ',
       ]);
     });
 
