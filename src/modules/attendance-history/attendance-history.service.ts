@@ -3,13 +3,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateAttendanceHistoryDto } from './dto/create-attendance-history.dto';
 import { AttendanceHistoryResponseDto } from './dto/attendance-history-response.dto';
 import { AttendanceHistoryFilterDto } from './dto/attendance-history-filter.dto';
-import { Prisma } from '@prisma/client';
+import { AttendanceAction, Prisma } from '@prisma/client';
 import { attendanceHistoryInclude } from './attendance-history.types';
 import { AttendanceHistoryMapper } from './attendance-history.mapper';
 import { subject } from '@casl/ability';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import { assertCanWrite } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'attendance-history';
 
@@ -27,6 +28,9 @@ export class AttendanceHistoryService {
   ): Promise<AttendanceHistoryResponseDto> {
     const assignment = await this.prisma.assignment.findFirst({
       where: { id: createDto.assignmentId },
+      include: {
+        subShift: { select: { masterShift: { select: { branchId: true } } } },
+      },
     });
 
     if (!assignment) {
@@ -47,6 +51,24 @@ export class AttendanceHistoryService {
     ) {
       throw new NotFoundException(
         `Assignment with ID ${createDto.assignmentId} not found`,
+      );
+    }
+
+    // A manager adjustment is an edit of the assignment (B31): it needs
+    // `update` on that concrete assignment (Manager of its branch, Admin),
+    // whichever role granted `create` on attendance history.
+    if (createDto.action === AttendanceAction.MANAGER_ADJUST) {
+      assertCanWrite(
+        ability,
+        'update',
+        'assignments',
+        {
+          employeeId: assignment.employeeId,
+          subShift: {
+            masterShift: { branchId: assignment.subShift.masterShift.branchId },
+          },
+        },
+        'Only a manager of this assignment may record a MANAGER_ADJUST entry',
       );
     }
 

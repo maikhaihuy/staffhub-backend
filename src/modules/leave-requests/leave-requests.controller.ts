@@ -131,8 +131,14 @@ export class LeaveRequestsController {
     @Param('id') id: string,
     @Body() updateDto: UpdateLeaveRequestDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<LeaveRequestResponseDto> {
-    return this.leaveRequestsService.update(+id, updateDto, user.userId);
+    return this.leaveRequestsService.update(
+      +id,
+      updateDto,
+      user.userId,
+      ability,
+    );
   }
 
   @RequirePermissions({ action: 'approve', subject: 'leave-requests' })

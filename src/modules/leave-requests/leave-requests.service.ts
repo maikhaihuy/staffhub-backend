@@ -15,8 +15,42 @@ import { subject } from '@casl/ability';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import { assertCanWrite } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'leave-requests';
+const APPROVE_REQUIRED =
+  'Only an approver of this leave request may set its status';
+
+/** Assignment with the branch shape used by branch-scoped conditions. */
+const assignmentBranchInclude = {
+  subShift: { select: { masterShift: { select: { branchId: true } } } },
+} as const;
+
+/**
+ * The concrete row an `approve` grant is checked against: the leave
+ * request's own fields plus its assignment's branch.
+ */
+function approveCandidate(
+  absenceEmployeeId: number,
+  replacementEmployeeId: number,
+  assignment: {
+    id: number;
+    employeeId: number;
+    subShift: { masterShift: { branchId: number } };
+  },
+) {
+  return {
+    absenceEmployeeId,
+    replacementEmployeeId,
+    assignmentId: assignment.id,
+    assignment: {
+      employeeId: assignment.employeeId,
+      subShift: {
+        masterShift: { branchId: assignment.subShift.masterShift.branchId },
+      },
+    },
+  };
+}
 
 @Injectable()
 export class LeaveRequestsService {
@@ -33,6 +67,7 @@ export class LeaveRequestsService {
   ): Promise<LeaveRequestResponseDto> {
     const assignment = await this.prisma.assignment.findUnique({
       where: { id: createDto.assignmentId },
+      include: assignmentBranchInclude,
     });
 
     if (!assignment) {
@@ -54,6 +89,33 @@ export class LeaveRequestsService {
       !ability.can('create', subject(SUBJECT, { absenceEmployeeId }))
     ) {
       absenceEmployeeId = callerEmployeeId;
+    }
+
+    // Leave can only be requested for the absent employee's own shift.
+    if (assignment.employeeId !== absenceEmployeeId) {
+      throw new BadRequestException(
+        'Absence employee must be the employee assigned to this shift',
+      );
+    }
+
+    // Filing an already-decided leave is an approval (B36): only a caller
+    // who may approve leave requests may set a status other than PENDING,
+    // whichever role granted `create`.
+    // Checked against the concrete row, so a conditional `approve` grant
+    // (e.g. self- or branch-scoped) only covers the rows it matches.
+    const status = createDto.status ?? LeaveStatus.PENDING;
+    if (status !== LeaveStatus.PENDING) {
+      assertCanWrite(
+        ability,
+        'approve',
+        SUBJECT,
+        approveCandidate(
+          absenceEmployeeId,
+          createDto.replacementEmployeeId,
+          assignment,
+        ),
+        APPROVE_REQUIRED,
+      );
     }
 
     // Verify absence employee exists
@@ -92,7 +154,7 @@ export class LeaveRequestsService {
         replacementEmployeeId: createDto.replacementEmployeeId,
         reason: createDto.reason,
         note: createDto.note,
-        status: createDto.status || LeaveStatus.PENDING,
+        status,
         createdBy: currentUserId,
         updatedBy: currentUserId,
       },
@@ -178,10 +240,12 @@ export class LeaveRequestsService {
     id: number,
     updateDto: UpdateLeaveRequestDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<LeaveRequestResponseDto> {
     // Verify leave request exists
     const existingRequest = await this.prisma.leaveRequest.findUnique({
       where: { id },
+      include: { assignment: { include: assignmentBranchInclude } },
     });
 
     if (!existingRequest) {
@@ -192,6 +256,26 @@ export class LeaveRequestsService {
     if (existingRequest.status !== LeaveStatus.PENDING) {
       throw new BadRequestException(
         'Can only update leave requests with PENDING status',
+      );
+    }
+
+    // Deciding a leave through the generic update is an approval (B36) —
+    // the dedicated approve endpoint is the normal path.
+    if (
+      updateDto.status !== undefined &&
+      updateDto.status !== LeaveStatus.PENDING
+    ) {
+      assertCanWrite(
+        ability,
+        'approve',
+        SUBJECT,
+        approveCandidate(
+          existingRequest.absenceEmployeeId,
+          updateDto.replacementEmployeeId ??
+            existingRequest.replacementEmployeeId,
+          existingRequest.assignment,
+        ),
+        APPROVE_REQUIRED,
       );
     }
 

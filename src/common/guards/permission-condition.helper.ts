@@ -118,6 +118,8 @@ function resolveManagedBranchesToken(identity: SelfIdentity): JsonValue {
  */
 export const SELF_SCOPABLE_SUBJECT_FIELDS: Record<string, string[]> = {
   'employee-hourly-rates': ['employeeId'],
+  // The employee record itself: linked to the caller's login via `userId`.
+  employees: ['userId'],
   assignments: ['employeeId'],
   availability: ['employeeId'],
   'leave-requests': ['absenceEmployeeId', 'replacementEmployeeId'],

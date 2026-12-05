@@ -77,8 +77,15 @@ export class TasksController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CompleteTaskDto,
     @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ) {
-    return this.service.complete(id, dto, user.userId);
+    return this.service.complete(
+      id,
+      dto,
+      user.userId,
+      ability,
+      user.employeeId,
+    );
   }
 
   @RequirePermissions({ action: 'delete', subject: 'tasks' })
