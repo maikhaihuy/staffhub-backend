@@ -74,6 +74,7 @@ describe('SchedulesService', () => {
     branchScheduleConfig: { findUnique: jest.Mock };
     masterShiftTemplate: { findUnique: jest.Mock; findMany: jest.Mock };
     masterShift: { findMany: jest.Mock };
+    coverageRequirement: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let masterShifts: { createDayFromTemplate: jest.Mock };
@@ -90,6 +91,7 @@ describe('SchedulesService', () => {
         findMany: jest.fn().mockResolvedValue([template]),
       },
       masterShift: { findMany: jest.fn().mockResolvedValue([]) },
+      coverageRequirement: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn((callback: (client: unknown) => unknown) =>
         callback(tx),
       ),
@@ -471,6 +473,203 @@ describe('SchedulesService', () => {
         service.publishWeek('2026-12-07', TAN_TAO, 7, managerOfNvl),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+  describe('validateWeek', () => {
+    const facts = (id: number, fullName: string, extra = {}) => ({
+      id,
+      fullName,
+      probationStartDate: null,
+      officialStartDate: null,
+      terminationDate: null,
+      ...extra,
+    });
+    const sang = (overrides = {}) => ({
+      id: 41,
+      title: 'Sáng',
+      startTime: new Date('2026-12-07T08:00:00.000Z'),
+      endTime: new Date('2026-12-07T12:00:00.000Z'),
+      requiredHeadcount: 2,
+      maxAssignments: null,
+      isClosed: false,
+      assignments: [
+        {
+          plannedStartTime: null,
+          plannedEndTime: null,
+          employee: facts(5, 'An'),
+        },
+      ],
+      availabilities: [],
+      ...overrides,
+    });
+    const shift = (overrides = {}) => ({
+      id: 31,
+      branchId: NVL,
+      workDate: day('2026-12-07'),
+      title: 'Ngày',
+      isClosed: false,
+      subShifts: [sang()],
+      ...overrides,
+    });
+
+    it('returns [] for a week never opened', async () => {
+      await expect(
+        service.validateWeek('2026-12-07', NVL, managerOfNvl),
+      ).resolves.toEqual([]);
+    });
+
+    it('maps the loaded week into warnings', async () => {
+      prisma.masterShift.findMany.mockResolvedValue([shift()]);
+
+      const warnings = await service.validateWeek(
+        '2026-12-07',
+        NVL,
+        managerOfNvl,
+      );
+
+      expect(warnings.map((w) => w.code)).toEqual([
+        'NOT_REGISTERED',
+        'UNDER_HEADCOUNT',
+      ]);
+      expect(warnings[0]).toMatchObject({
+        date: '2026-12-07',
+        subShiftId: 41,
+        employeeId: 5,
+        message: 'Chưa đăng ký: An – Sáng T2 07/12',
+      });
+      const query = prisma.masterShift.findMany.mock.calls[0][0];
+      expect(query.where).toEqual({
+        branchId: NVL,
+        workDate: { gte: day('2026-12-07'), lte: day('2026-12-13') },
+      });
+      expect(query.include.subShifts.include.assignments.where).toEqual(
+        accessibleWhere(managerOfNvl, 'read', 'assignments'),
+      );
+      expect(query.include.subShifts.include.availabilities.where).toEqual(
+        accessibleWhere(managerOfNvl, 'read', 'availability'),
+      );
+      expect(prisma.coverageRequirement.findMany).toHaveBeenCalledWith({
+        where: { branchId: NVL },
+      });
+    });
+
+    it('passes coverage rows, maxKhungPerDay and employee dates through', async () => {
+      prisma.branchScheduleConfig.findUnique.mockResolvedValue({
+        maxKhungPerDay: 1,
+      });
+      prisma.coverageRequirement.findMany.mockResolvedValue([
+        {
+          id: 1,
+          branchId: NVL,
+          daysOfWeek: [1],
+          startTime: new Date('1970-01-01T10:00:00.000Z'),
+          endTime: new Date('1970-01-01T12:00:00.000Z'),
+          minHeadcount: 3,
+        },
+      ]);
+      const registered = [
+        { employeeId: 5, startTime: null, endTime: null },
+        { employeeId: 6, startTime: null, endTime: null },
+      ];
+      const both = [
+        {
+          plannedStartTime: null,
+          plannedEndTime: null,
+          employee: facts(5, 'An'),
+        },
+        {
+          plannedStartTime: null,
+          plannedEndTime: null,
+          employee: facts(6, 'Em', { terminationDate: day('2026-12-07') }),
+        },
+      ];
+      prisma.masterShift.findMany.mockResolvedValue([
+        shift({
+          subShifts: [
+            sang({ assignments: both, availabilities: registered }),
+            sang({
+              id: 42,
+              title: 'Trưa',
+              startTime: new Date('2026-12-07T12:00:00.000Z'),
+              endTime: new Date('2026-12-07T16:00:00.000Z'),
+              assignments: both,
+              availabilities: registered,
+            }),
+          ],
+        }),
+      ]);
+
+      const codes = (
+        await service.validateWeek('2026-12-07', NVL, managerOfNvl)
+      ).map((w) => `${w.code} ${w.employeeId ?? ''}`);
+
+      expect(codes).toEqual([
+        'MAX_KHUNG_PER_DAY 5',
+        'MAX_KHUNG_PER_DAY 6',
+        'TERMINATED 6',
+        'UNDER_COVERAGE ',
+        'TERMINATED 6',
+      ]);
+    });
+
+    it('merges master shifts of the same date; a closed master shift closes its khung', async () => {
+      prisma.branchScheduleConfig.findUnique.mockResolvedValue({
+        maxKhungPerDay: 1,
+      });
+      const registeredAn = [{ employeeId: 5, startTime: null, endTime: null }];
+      prisma.masterShift.findMany.mockResolvedValue([
+        shift({
+          subShifts: [
+            sang({ requiredHeadcount: 1, availabilities: registeredAn }),
+          ],
+        }),
+        shift({
+          id: 32,
+          title: 'Thêm',
+          subShifts: [
+            sang({ id: 43, title: 'Tối', availabilities: registeredAn }),
+          ],
+        }),
+        shift({
+          id: 33,
+          title: 'Đóng',
+          isClosed: true,
+          subShifts: [sang({ id: 44, title: 'Khuya' })],
+        }),
+      ]);
+
+      const warnings = await service.validateWeek(
+        '2026-12-07',
+        NVL,
+        managerOfNvl,
+      );
+
+      // An holds two khung across two master shifts of the same date; the
+      // closed master shift's khung produces nothing.
+      expect(warnings.map((w) => `${w.code} ${w.subShiftId ?? ''}`)).toEqual([
+        'MAX_KHUNG_PER_DAY ',
+        'UNDER_HEADCOUNT 43',
+      ]);
+    });
+
+    it('400s a weekStart that is not a Monday and 404s an unknown branch', async () => {
+      await expect(
+        service.validateWeek('2026-12-08', NVL, managerOfNvl),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      prisma.branch.findUnique.mockResolvedValue(null);
+      await expect(
+        service.validateWeek('2026-12-07', 99, admin),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('403s an employee and a manager of another branch', async () => {
+      await expect(
+        service.validateWeek('2026-12-07', NVL, employee),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.validateWeek('2026-12-07', TAN_TAO, managerOfNvl),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.masterShift.findMany).not.toHaveBeenCalled();
     });
   });
 });

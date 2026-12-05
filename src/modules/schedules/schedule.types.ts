@@ -31,3 +31,46 @@ export function weekMasterShiftInclude(
 export type WeekMasterShift = Prisma.MasterShiftGetPayload<{
   include: ReturnType<typeof weekMasterShiftInclude>;
 }>;
+
+const employeeFacts = {
+  select: {
+    id: true,
+    fullName: true,
+    probationStartDate: true,
+    officialStartDate: true,
+    terminationDate: true,
+  },
+} as const;
+
+/**
+ * Nested include for week validation: the week view's shape plus the
+ * employee dates the rules need, under the caller's read scope.
+ */
+export function weekValidationInclude(
+  assignmentWhere: Prisma.AssignmentWhereInput,
+  availabilityWhere: Prisma.AvailabilityWhereInput,
+) {
+  return {
+    subShifts: {
+      orderBy: { startTime: 'asc' },
+      include: {
+        assignments: {
+          where: assignmentWhere,
+          select: {
+            plannedStartTime: true,
+            plannedEndTime: true,
+            employee: employeeFacts,
+          },
+        },
+        availabilities: {
+          where: availabilityWhere,
+          select: { employeeId: true, startTime: true, endTime: true },
+        },
+      },
+    },
+  } satisfies Prisma.MasterShiftInclude;
+}
+
+export type ValidationMasterShift = Prisma.MasterShiftGetPayload<{
+  include: ReturnType<typeof weekValidationInclude>;
+}>;
