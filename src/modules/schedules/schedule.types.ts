@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { AvailabilityStatus, Prisma } from '@prisma/client';
 
 const employeeName = { select: { id: true, fullName: true } } as const;
 
@@ -63,7 +63,13 @@ export function weekValidationInclude(
           },
         },
         availabilities: {
-          where: availabilityWhere,
+          // A cancelled registration is no registration.
+          where: {
+            AND: [
+              availabilityWhere,
+              { status: { not: AvailabilityStatus.CANCELLED } },
+            ],
+          },
           select: { employeeId: true, startTime: true, endTime: true },
         },
       },

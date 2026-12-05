@@ -77,6 +77,12 @@ function validateDay(
     })),
   );
 
+  // Someone past their last day is not counted as staff: the khung shows the
+  // gap the manager will face once the TERMINATED assignment is removed.
+  const working = present.filter(
+    (p) => !isTerminated(p.assignment.employee, workDate),
+  );
+
   // Per assignment: registration and employment.
   for (const { khung, assignment, interval } of present) {
     const { employee } = assignment;
@@ -173,7 +179,7 @@ function validateDay(
           ...fromTo(gap),
           message:
             `Thử việc không có nhân viên chính thức đi kèm: ` +
-            `${employee.fullName} ${range(gap)} ${label}`,
+            `${employee.fullName} ${range(gap)} ${label} (quản lý đứng kèm?)`,
         },
         khung.startTime.getTime(),
       );
@@ -185,7 +191,7 @@ function validateDay(
     const sortTime = khung.startTime.getTime();
     const required = khung.requiredHeadcount;
     if (required !== null) {
-      const members = present
+      const members = working
         .filter((p) => p.khung === khung)
         .map((p) => [p.interval]);
       for (const seg of countSegments([khungInterval(khung)], members)) {
@@ -219,7 +225,7 @@ function validateDay(
   }
 
   // Branch-wide coverage windows (0 = Sunday).
-  const people = [...byEmployee(present).values()].map((rows) =>
+  const people = [...byEmployee(working).values()].map((rows) =>
     rows.map((r) => r.interval),
   );
   for (const row of input.coverage) {

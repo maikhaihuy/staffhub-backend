@@ -25,7 +25,10 @@ Warnings never block (Q4). The same pure function is the base for auto-suggest l
   30/11–06/12/2026, Tân Tạo 17/11–23/11/2026, names replaced).
 - No new rule types per branch: NVL's newer staggered staffing (QĐ-39: one person at 8h + one at
   10h, one at 16h + one at 18h) is expressed through existing configuration — khung
-  `requiredHeadcount` plus `CoverageRequirement` rows (Huy, 2026-12-05). No code is specific to a branch.
+  `requiredHeadcount` plus `CoverageRequirement` rows, per the brief's table (Huy, 2026-12-05). No
+  code is specific to a branch. The DEV seed's NVL-shaped config is updated to that table.
+- `PROBATION_WITHOUT_OFFICIAL` is one red rule for both branches, message ending "(quản lý đứng
+  kèm?)" (Q6 = a).
 - Answers backlog B10 (`maxAssignments` not enforced): reported as `OVER_CAPACITY`, still not blocked.
 
 ## Capabilities
@@ -42,8 +45,9 @@ Warnings never block (Q4). The same pure function is the base for auto-suggest l
 - Code: `src/modules/schedules/` (controller route, service load, new `schedule-validation.ts`
   pure validator + types, response DTO), `src/common/helpers/` (minute-interval helpers if not
   already present).
-- Schema / migration: none. Seed: none (no new permission; the route reuses `generate`/`master-shifts`).
+- Schema / migration: none. Seed: DEV staffing config only (QĐ-39 table; no new permission, the
+  route reuses `generate`/`master-shifts`).
 - API (for Pippo via Blaise, P3-FE): one new read endpoint; no change to existing endpoints.
 - Config note for the sheet import / parallel run: NVL's khung `requiredHeadcount` should be Sáng 1 /
-  Trưa 2 / Tối 1 with coverage rows T2–T7 10:00–12:00 ≥ 2, every day 18:00–21:30 ≥ 2, CN 08:00–16:00
-  ≥ 2 and CN 10:00–16:00 ≥ 3 (QĐ-39), otherwise every weekday shows 08:00–10:00 / 16:00–18:00 gaps.
+  Trưa 2 / Tối 1 with the brief's coverage rows (QĐ-39), otherwise every day shows 08:00–10:00 /
+  16:00–18:00 gaps.
