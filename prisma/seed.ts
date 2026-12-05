@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient, SubShiftType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION } from '../src/modules/casl/seeded-conditions';
+import { EMPLOYEE_OWN_ASSIGNMENTS_CONDITION } from '../src/modules/casl/seeded-conditions';
 
 const prisma = new PrismaClient();
 
@@ -509,10 +509,10 @@ async function main() {
     {
       subject: 'assignments',
       actions: ['read'],
-      // Own assignments of published days only: staff never see a draft
-      // (Nháp) roster, not even their own row (weekly-schedule-lifecycle,
-      // QĐ-26). Day/khung structure stays readable via SCHEDULING_SUBJECTS.
-      condition: EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION,
+      // Own assignments only, draft (Nháp) days included (D8): staff see
+      // their own draft row, never colleagues'. Day/khung structure stays
+      // readable via SCHEDULING_SUBJECTS.
+      condition: EMPLOYEE_OWN_ASSIGNMENTS_CONDITION,
     },
     {
       subject: 'assignments',
@@ -796,7 +796,6 @@ async function seedDevStaffingConfig(branchId: number, systemUserId: number) {
     update: { maxKhungPerDay: 2, updatedBy: systemUserId },
     create: {
       branchId,
-      allowCustomAvailabilityTime: true,
       maxKhungPerDay: 2,
       createdBy: systemUserId,
       updatedBy: systemUserId,

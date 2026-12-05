@@ -114,6 +114,11 @@ export const REGISTRATION_CLOSED = {
   details: { code: 'REGISTRATION_CLOSED' },
 } as const;
 
+export const ALREADY_ASSIGNED = {
+  message: 'Bạn đã được xếp ca này, liên hệ quản lý để đổi',
+  details: { code: 'ALREADY_ASSIGNED' },
+} as const;
+
 export const SHIFT_CLOSED = {
   message: 'Khung đã nghỉ hoặc ngày đóng cửa, không thể đăng ký',
   details: { code: 'SHIFT_CLOSED' },

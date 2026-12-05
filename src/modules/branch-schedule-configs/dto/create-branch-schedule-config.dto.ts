@@ -1,23 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
-import {
-  IsBoolean,
-  IsInt,
-  IsOptional,
-  IsPositive,
-  IsString,
-  Min,
-} from 'class-validator';
+import { IsInt, IsOptional, IsPositive, IsString, Min } from 'class-validator';
 
 export class CreateBranchScheduleConfigDto {
   @ApiProperty({ example: 1 })
   @IsInt()
   @IsPositive()
   branchId!: number;
-
-  @ApiProperty({ required: false, default: false })
-  @IsOptional()
-  @IsBoolean()
-  allowCustomAvailabilityTime?: boolean;
 
   @ApiProperty({ required: false, example: 7 })
   @IsOptional()

@@ -242,7 +242,20 @@ export class AssignmentsService {
 
   async remove(id: number, currentUserId: number, ability: AppAbility) {
     const existing = await this.findInScope(id, ability, 'delete');
-    await this.prisma.assignment.delete({ where: { id } });
+    // Mirror of create: the registration it came from is open again, so the
+    // employee can change or withdraw it (staff-draft-visibility D4).
+    await this.prisma.$transaction(async (tx) => {
+      await tx.assignment.delete({ where: { id } });
+      if (existing.availabilityId) {
+        await tx.availability.update({
+          where: { id: existing.availabilityId },
+          data: {
+            status: AvailabilityStatus.REGISTERED,
+            updatedBy: currentUserId,
+          },
+        });
+      }
+    });
 
     await this.auditLogsService.record({
       actorId: currentUserId,

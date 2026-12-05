@@ -11,10 +11,7 @@ import { UpdateAvailabilityDto } from './dto/update-availability.dto';
 import { AvailabilityResponseDto } from './dto/availability-response.dto';
 import { AvailabilityStatus, Prisma } from '@prisma/client';
 import { AvailabilityMapper } from './availability.mapper';
-import {
-  AvailabilityWithEmployee,
-  availabilityWithEmployeeInclude,
-} from './availability.types';
+import { availabilityWithEmployeeInclude } from './availability.types';
 import { userWithEmployeeInclude } from '@modules/users/user.types';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
@@ -22,6 +19,7 @@ import { subject } from '@casl/ability';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
 import { AuthenticatedUserDto } from '@modules/auth/dto/authenticated-user.dto';
 import {
+  ALREADY_ASSIGNED,
   BRANCH_NOT_MEMBER,
   REGISTRATION_CLOSED,
   SHIFT_CLOSED,
@@ -66,7 +64,6 @@ export class AvailabilityService {
   async create(
     createAvailabilityDto: CreateAvailabilityDto,
     currentUser: AuthenticatedUserDto,
-    ability: AppAbility,
   ): Promise<AvailabilityResponseDto> {
     const currentUserId = currentUser.userId;
     const employee = await this.getCurrentUserEmployee(currentUserId);
@@ -119,7 +116,7 @@ export class AvailabilityService {
         after: availability,
       });
 
-      return AvailabilityMapper.toDto(this.present(availability, ability));
+      return AvailabilityMapper.toDto(availability);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
@@ -162,9 +159,7 @@ export class AvailabilityService {
       },
     });
 
-    return AvailabilityMapper.toDtos(
-      availabilities.map((row) => this.present(row, ability)),
-    );
+    return AvailabilityMapper.toDtos(availabilities);
   }
 
   async findOne(
@@ -183,15 +178,15 @@ export class AvailabilityService {
       throw new NotFoundException('Availability not found');
     }
 
-    return AvailabilityMapper.toDto(this.present(availability, ability));
+    return AvailabilityMapper.toDto(availability);
   }
 
   async update(
     id: number,
     updateAvailabilityDto: UpdateAvailabilityDto,
-    currentUserId: number,
-    ability: AppAbility,
+    currentUser: AuthenticatedUserDto,
   ): Promise<AvailabilityResponseDto> {
+    const currentUserId = currentUser.userId;
     const availability = await this.prisma.availability.findUnique({
       where: { id },
     });
@@ -208,28 +203,25 @@ export class AvailabilityService {
       );
     }
 
+    await this.assertNotAssigned(availability);
     const subShift = await this.findKhungForRules(availability.subShiftId);
     this.assertKhungOpen(subShift);
     await this.assertRegistrationOpen(subShift);
 
-    try {
-      this.validateCustomWindow(
-        updateAvailabilityDto.startTime,
-        updateAvailabilityDto.endTime,
-        subShift.startTime,
-        subShift.endTime,
-      );
+    const { startTime, endTime, ...rest } = updateAvailabilityDto;
+    const window = this.resolveWindowUpdate(
+      startTime,
+      endTime,
+      subShift.startTime,
+      subShift.endTime,
+    );
 
+    try {
       const updatedAvailability = await this.prisma.availability.update({
         where: { id },
         data: {
-          ...updateAvailabilityDto,
-          startTime: updateAvailabilityDto.startTime
-            ? new Date(updateAvailabilityDto.startTime)
-            : undefined,
-          endTime: updateAvailabilityDto.endTime
-            ? new Date(updateAvailabilityDto.endTime)
-            : undefined,
+          ...rest,
+          ...window,
           updatedBy: currentUserId,
         },
         include: availabilityWithEmployeeInclude,
@@ -244,9 +236,7 @@ export class AvailabilityService {
         after: updatedAvailability,
       });
 
-      return AvailabilityMapper.toDto(
-        this.present(updatedAvailability, ability),
-      );
+      return AvailabilityMapper.toDto(updatedAvailability);
     } catch (error: any) {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
@@ -280,9 +270,11 @@ export class AvailabilityService {
       throw new NotFoundException('Availability not found');
     }
 
-    // Withdrawing one's own registration is bound by the deadline; an Admin
-    // removing someone else's row is not. A closed khung doesn't block it.
+    // Withdrawing one's own registration is locked once assigned and bound
+    // by the deadline; an Admin removing someone else's row is neither. A
+    // closed khung doesn't block it.
     if (availability.employeeId === currentUser.employeeId) {
+      await this.assertNotAssigned(availability);
       await this.assertRegistrationOpen(
         await this.findKhungForRules(availability.subShiftId),
       );
@@ -304,32 +296,23 @@ export class AvailabilityService {
   }
 
   /**
-   * Hide a draft assignment behind its availability: `ASSIGNED` is shown as
-   * `REGISTERED` when the caller may not read the assignment it led to (an
-   * Employee before the day is published). Decided by the same CASL rule
-   * that hides the assignment itself, so the two never disagree. Response
-   * only — the stored status is unchanged.
+   * Staff can't change or withdraw a registration once they hold an
+   * assignment on that khung — linked or not, whatever the stored status.
    */
-  private present(
-    row: AvailabilityWithEmployee,
-    ability: AppAbility,
-  ): AvailabilityWithEmployee {
-    if (row.status !== AvailabilityStatus.ASSIGNED) return row;
-    const canSeeAssignment = ability.can(
-      'read',
-      subject('assignments', {
-        employeeId: row.employeeId,
-        subShift: {
-          masterShift: {
-            branchId: row.subShift.masterShift.branchId,
-            publishedAt: row.subShift.masterShift.publishedAt,
-          },
+  private async assertNotAssigned(availability: {
+    employeeId: number;
+    subShiftId: number;
+  }) {
+    const assignment = await this.prisma.assignment.findUnique({
+      where: {
+        employeeId_subShiftId: {
+          employeeId: availability.employeeId,
+          subShiftId: availability.subShiftId,
         },
-      }),
-    );
-    return canSeeAssignment
-      ? row
-      : { ...row, status: AvailabilityStatus.REGISTERED };
+      },
+      select: { id: true },
+    });
+    if (assignment) throw new ConflictException(ALREADY_ASSIGNED);
   }
 
   private async findKhungForRules(subShiftId: number): Promise<KhungForRules> {
@@ -366,6 +349,29 @@ export class AvailabilityService {
     ) {
       throw new ConflictException(REGISTRATION_CLOSED);
     }
+  }
+
+  /**
+   * PATCH window: both omitted → unchanged; both `null` → cleared (whole
+   * khung); both set → validated against the khung; any mix → 400.
+   */
+  private resolveWindowUpdate(
+    startTime: string | null | undefined,
+    endTime: string | null | undefined,
+    subShiftStart: Date,
+    subShiftEnd: Date,
+  ): { startTime?: Date | null; endTime?: Date | null } {
+    if (startTime === undefined && endTime === undefined) return {};
+    if (startTime === null && endTime === null) {
+      return { startTime: null, endTime: null };
+    }
+    if (typeof startTime !== 'string' || typeof endTime !== 'string') {
+      throw new BadRequestException(
+        'Both startTime and endTime are required when customizing availability time',
+      );
+    }
+    this.validateCustomWindow(startTime, endTime, subShiftStart, subShiftEnd);
+    return { startTime: new Date(startTime), endTime: new Date(endTime) };
   }
 
   private validateCustomWindow(

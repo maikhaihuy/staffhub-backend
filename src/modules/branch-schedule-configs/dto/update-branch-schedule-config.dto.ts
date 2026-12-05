@@ -1,13 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Min } from 'class-validator';
 
 // branchId is the 1:1 key and is not updatable here.
 export class UpdateBranchScheduleConfigDto {
-  @ApiProperty({ required: false })
-  @IsOptional()
-  @IsBoolean()
-  allowCustomAvailabilityTime?: boolean;
-
   @ApiProperty({ required: false })
   @IsOptional()
   @IsInt()

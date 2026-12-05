@@ -34,6 +34,7 @@ describe('Availability registration rules & planned window (e2e)', () => {
   let dayClosedKhungId: number; // khung of an Đóng cửa day
   let otherBranchKhungId: number;
   let pastKhungId: number; // own branch, deadline passed
+  let truaDraftId: number; // open, own branch, 12:00–16:00, day still Nháp
 
   const server = () => app.getHttpServer();
   const asEmployee = (req: request.Test) =>
@@ -149,6 +150,11 @@ describe('Availability registration rules & planned window (e2e)', () => {
       from: '08:00',
       to: '12:00',
     });
+    truaDraftId = await khung(ownBranchId, OPEN_WEEK, {
+      title: 'Trưa',
+      from: '12:00',
+      to: '16:00',
+    });
   }, 60000);
 
   afterAll(async () => {
@@ -246,6 +252,94 @@ describe('Availability registration rules & planned window (e2e)', () => {
         })
         .expect(201);
       expect(res.body.status).toBe('REGISTERED');
+    });
+  });
+
+  describe('draft visibility & assigned lock (B22)', () => {
+    it('clears a registration window, shows the own draft assignment, locks the registration, and unlocks on unassign', async () => {
+      const registered = await asEmployee(
+        request(server()).post('/availability'),
+      )
+        .send({
+          employeeId,
+          subShiftId: truaDraftId,
+          startTime: `${OPEN_WEEK}T13:00:00.000Z`,
+          endTime: `${OPEN_WEEK}T15:00:00.000Z`,
+        })
+        .expect(201);
+      const availabilityId = registered.body.id as number;
+      const patchOwn = () =>
+        asEmployee(request(server()).patch(`/availability/${availabilityId}`));
+
+      // Window: a half-null pair is rejected, null/null clears it.
+      await patchOwn()
+        .send({ startTime: null, endTime: `${OPEN_WEEK}T15:00:00.000Z` })
+        .expect(400);
+      const cleared = await patchOwn()
+        .send({ startTime: null, endTime: null })
+        .expect(200);
+      expect(cleared.body.startTime).toBeNull();
+      expect(cleared.body.endTime).toBeNull();
+
+      const assignment = await asAdmin(request(server()).post('/assignments'))
+        .send({ employeeId, subShiftId: truaDraftId, availabilityId })
+        .expect(201);
+
+      // The day is still Nháp: the employee sees their own assignment and
+      // the real ASSIGNED status.
+      const own = await asEmployee(
+        request(server()).get(`/assignments?subShiftId=${truaDraftId}`),
+      ).expect(200);
+      expect(own.body.map((a: any) => a.id)).toEqual([assignment.body.id]);
+      const mine = await asEmployee(
+        request(server()).get(`/availability/${availabilityId}`),
+      ).expect(200);
+      expect(mine.body.status).toBe('ASSIGNED');
+
+      // Locked for the employee.
+      const patched = await patchOwn().send({ note: 'đổi' }).expect(409);
+      expect(patched.body.details).toEqual({ code: 'ALREADY_ASSIGNED' });
+      const withdrawn = await asEmployee(
+        request(server()).delete(`/availability/${availabilityId}`),
+      ).expect(409);
+      expect(withdrawn.body.details).toEqual({ code: 'ALREADY_ASSIGNED' });
+
+      // Unassign: the registration is REGISTERED again and can be withdrawn.
+      await asAdmin(
+        request(server()).delete(`/assignments/${assignment.body.id}`),
+      ).expect(200);
+      const reset = await prisma.availability.findUniqueOrThrow({
+        where: { id: availabilityId },
+      });
+      expect(reset.status).toBe('REGISTERED');
+      await asEmployee(
+        request(server()).delete(`/availability/${availabilityId}`),
+      ).expect(200);
+    });
+
+    it("never shows a colleague's draft assignment", async () => {
+      const colleague = await prisma.employee.create({
+        data: {
+          fullName: 'E2E B22 Colleague',
+          phoneNumber: `09${Date.now().toString().slice(-8)}`,
+          createdBy: 1,
+          updatedBy: 1,
+        },
+      });
+      try {
+        await asAdmin(request(server()).post('/assignments'))
+          .send({ employeeId: colleague.id, subShiftId: truaDraftId })
+          .expect(201);
+        const seen = await asEmployee(
+          request(server()).get(`/assignments?subShiftId=${truaDraftId}`),
+        ).expect(200);
+        expect(seen.body).toEqual([]);
+      } finally {
+        await prisma.assignment.deleteMany({
+          where: { employeeId: colleague.id },
+        });
+        await prisma.employee.delete({ where: { id: colleague.id } });
+      }
     });
   });
 

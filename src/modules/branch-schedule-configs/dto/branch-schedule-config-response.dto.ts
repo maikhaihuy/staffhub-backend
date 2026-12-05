@@ -7,9 +7,6 @@ export class BranchScheduleConfigResponseDto {
   @ApiProperty({ example: 1 })
   branchId!: number;
 
-  @ApiProperty()
-  allowCustomAvailabilityTime!: boolean;
-
   @ApiProperty({ nullable: true })
   availabilityOpenDaysBefore!: number | null;
 

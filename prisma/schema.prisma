@@ -348,7 +348,6 @@ model BranchScheduleConfig {
   id                           Int     @id @default(autoincrement())
   branchId                     Int     @unique
   branch                       Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  allowCustomAvailabilityTime  Boolean @default(false)
   availabilityOpenDaysBefore   Int?
   availabilityCloseHoursBefore Int?
   scheduleGenerationDay        Int?
