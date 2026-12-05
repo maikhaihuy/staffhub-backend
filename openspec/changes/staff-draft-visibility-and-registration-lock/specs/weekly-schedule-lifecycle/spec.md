@@ -31,7 +31,8 @@ draft assignments itself (B23).
 `PATCH /availability/:id` and `DELETE /availability/:id` on the caller's own registration SHALL be
 rejected with `409`, message "Bạn đã được xếp ca này, liên hệ quản lý để đổi" and `details.code:
 "ALREADY_ASSIGNED"`, when the employee holds an assignment on that khung (published or draft,
-linked to the registration or not). This check SHALL run before the closed-khung and deadline
+linked to the registration or not), or while an assignment is still linked to that registration.
+This check SHALL run before the closed-khung and deadline
 checks. An Admin deleting another employee's registration is not affected.
 
 #### Scenario: Withdraw after being assigned
@@ -65,7 +66,9 @@ one of them `null`, or one `null` and the other a time, SHALL be rejected with `
 
 ### Requirement: Unassigning resets the registration
 When an assignment linked to a registration is deleted, the system SHALL set that registration's
-status back to `REGISTERED` in the same transaction.
+status back to `REGISTERED` in the same transaction, and SHALL audit that change on the
+`availability` subject (`action: 'update'`) in the same transaction; the assignment's own `delete`
+audit row is written in it too. Assigning from a registration audits its `ASSIGNED` flip the same way.
 
 #### Scenario: Manager removes an assignment
 - **GIVEN** An's registration on Sáng is `ASSIGNED` through an assignment

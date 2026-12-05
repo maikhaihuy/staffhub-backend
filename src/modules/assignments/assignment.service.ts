@@ -112,24 +112,26 @@ export class AssignmentsService {
         });
 
         if (dto.availabilityId) {
-          await tx.availability.update({
-            where: { id: dto.availabilityId },
-            data: {
-              status: AvailabilityStatus.ASSIGNED,
-              updatedBy: currentUserId,
-            },
-          });
+          await this.setRegistrationStatus(
+            tx,
+            dto.availabilityId,
+            AvailabilityStatus.ASSIGNED,
+            currentUserId,
+          );
         }
 
-        return created;
-      });
+        await this.auditLogsService.record(
+          {
+            actorId: currentUserId,
+            action: 'create',
+            subject: SUBJECT,
+            entityId: created.id,
+            after: created,
+          },
+          tx,
+        );
 
-      await this.auditLogsService.record({
-        actorId: currentUserId,
-        action: 'create',
-        subject: SUBJECT,
-        entityId: assignment.id,
-        after: assignment,
+        return created;
       });
 
       return AssignmentMapper.toDto(assignment);
@@ -247,25 +249,57 @@ export class AssignmentsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.assignment.delete({ where: { id } });
       if (existing.availabilityId) {
-        await tx.availability.update({
-          where: { id: existing.availabilityId },
-          data: {
-            status: AvailabilityStatus.REGISTERED,
-            updatedBy: currentUserId,
-          },
-        });
+        await this.setRegistrationStatus(
+          tx,
+          existing.availabilityId,
+          AvailabilityStatus.REGISTERED,
+          currentUserId,
+        );
       }
-    });
-
-    await this.auditLogsService.record({
-      actorId: currentUserId,
-      action: 'delete',
-      subject: SUBJECT,
-      entityId: id,
-      before: existing as unknown as Record<string, unknown>,
+      await this.auditLogsService.record(
+        {
+          actorId: currentUserId,
+          action: 'delete',
+          subject: SUBJECT,
+          entityId: id,
+          before: existing as unknown as Record<string, unknown>,
+        },
+        tx,
+      );
     });
 
     return { message: 'Assignment deleted successfully' };
+  }
+
+  /**
+   * Flip the registration an assignment came from (ASSIGNED on create,
+   * REGISTERED on remove) and audit it on the `availability` subject, inside
+   * the caller's transaction.
+   */
+  private async setRegistrationStatus(
+    tx: Prisma.TransactionClient,
+    availabilityId: number,
+    status: AvailabilityStatus,
+    actorId: number,
+  ) {
+    const before = await tx.availability.findUnique({
+      where: { id: availabilityId },
+    });
+    const after = await tx.availability.update({
+      where: { id: availabilityId },
+      data: { status, updatedBy: actorId },
+    });
+    await this.auditLogsService.record(
+      {
+        actorId,
+        action: 'update',
+        subject: 'availability',
+        entityId: availabilityId,
+        before,
+        after,
+      },
+      tx,
+    );
   }
 
   async checkIn(

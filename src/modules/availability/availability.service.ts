@@ -297,18 +297,23 @@ export class AvailabilityService {
 
   /**
    * Staff can't change or withdraw a registration once they hold an
-   * assignment on that khung — linked or not, whatever the stored status.
+   * assignment on that khung (linked or not, whatever the stored status), or
+   * while an assignment is still linked to it (e.g. moved to another khung).
    */
   private async assertNotAssigned(availability: {
+    id: number;
     employeeId: number;
     subShiftId: number;
   }) {
-    const assignment = await this.prisma.assignment.findUnique({
+    const assignment = await this.prisma.assignment.findFirst({
       where: {
-        employeeId_subShiftId: {
-          employeeId: availability.employeeId,
-          subShiftId: availability.subShiftId,
-        },
+        OR: [
+          {
+            employeeId: availability.employeeId,
+            subShiftId: availability.subShiftId,
+          },
+          { availabilityId: availability.id },
+        ],
       },
       select: { id: true },
     });

@@ -38,7 +38,7 @@
 
 - [x] 5.1 Repo `CLAUDE.md`: weekly lifecycle bullet (D8 visibility, lock, unassign reset), config
       field removed. Verify: diff reviewed.
-- [ ] 5.2 `pnpm lint`, `pnpm test`, `tsc`, e2e; `spec-reviewer` + `code-reviewer`; findings and fixes
+- [x] 5.2 `pnpm lint`, `pnpm test`, `tsc`, e2e; `spec-reviewer` + `code-reviewer`; findings and fixes
       in `review.md`.
 
 ## Workflow follow-up

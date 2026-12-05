@@ -109,7 +109,7 @@ describe('AvailabilityService row-scoping', () => {
         update: jest.fn(),
       } as any,
       subShift: { findUnique: jest.fn().mockResolvedValue(khung()) } as any,
-      assignment: { findUnique: jest.fn().mockResolvedValue(null) } as any,
+      assignment: { findFirst: jest.fn().mockResolvedValue(null) } as any,
       branchScheduleConfig: {
         findUnique: jest.fn().mockResolvedValue(null),
       } as any,
@@ -509,7 +509,7 @@ describe('AvailabilityService row-scoping', () => {
 
       describe('ALREADY_ASSIGNED lock', () => {
         beforeEach(() => {
-          (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+          (prisma.assignment as any).findFirst.mockResolvedValue({ id: 11 });
         });
 
         it('rejects with 409 when the employee holds an assignment on the khung', async () => {
@@ -518,8 +518,10 @@ describe('AvailabilityService row-scoping', () => {
             'ALREADY_ASSIGNED',
           );
           expect(error).toBeInstanceOf(ConflictException);
-          expect((prisma.assignment as any).findUnique).toHaveBeenCalledWith({
-            where: { employeeId_subShiftId: { employeeId: 42, subShiftId: 3 } },
+          expect((prisma.assignment as any).findFirst).toHaveBeenCalledWith({
+            where: {
+              OR: [{ employeeId: 42, subShiftId: 3 }, { availabilityId: 7 }],
+            },
             select: { id: true },
           });
           expect((prisma.availability as any).update).not.toHaveBeenCalled();
@@ -611,7 +613,7 @@ describe('AvailabilityService row-scoping', () => {
       });
 
       it('rejects withdrawing an own assigned registration with 409 ALREADY_ASSIGNED', async () => {
-        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        (prisma.assignment as any).findFirst.mockResolvedValue({ id: 11 });
         const error = await expectCode(
           service.remove(7, caller(1, 42), deleteAbility(false, 42)),
           'ALREADY_ASSIGNED',
@@ -622,7 +624,7 @@ describe('AvailabilityService row-scoping', () => {
 
       it('checks the lock before the deadline', async () => {
         jest.setSystemTime(AFTER_DEADLINE);
-        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        (prisma.assignment as any).findFirst.mockResolvedValue({ id: 11 });
         await expectCode(
           service.remove(7, caller(1, 42), deleteAbility(false, 42)),
           'ALREADY_ASSIGNED',
@@ -630,7 +632,7 @@ describe('AvailabilityService row-scoping', () => {
       });
 
       it("lets an Admin remove someone else's assigned row", async () => {
-        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        (prisma.assignment as any).findFirst.mockResolvedValue({ id: 11 });
         await service.remove(7, caller(5, undefined), deleteAbility(true, 1));
         expect((prisma.availability as any).delete).toHaveBeenCalled();
       });
