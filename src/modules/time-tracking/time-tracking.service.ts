@@ -15,8 +15,40 @@ import { subject } from '@casl/ability';
 import { AppAbility } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { AuditLogsService } from '@modules/audit-logs/audit-logs.service';
+import { assertCanWrite } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'time-logs';
+const VERIFY_REQUIRED =
+  'Only a verifier of this time log may set its status or multiplier';
+
+/** Assignment with the branch shape used by branch-scoped conditions. */
+const assignmentBranchInclude = {
+  subShift: { select: { masterShift: { select: { branchId: true } } } },
+} as const;
+
+/**
+ * The concrete row a `verify` grant is checked against: the time log's own
+ * fields plus its assignment's branch (relation shape of the conditions).
+ */
+function verifyCandidate(
+  employeeId: number,
+  assignment: {
+    id: number;
+    employeeId: number;
+    subShift: { masterShift: { branchId: number } };
+  },
+) {
+  return {
+    employeeId,
+    assignmentId: assignment.id,
+    assignment: {
+      employeeId: assignment.employeeId,
+      subShift: {
+        masterShift: { branchId: assignment.subShift.masterShift.branchId },
+      },
+    },
+  };
+}
 
 @Injectable()
 export class TimeTrackingService {
@@ -33,6 +65,7 @@ export class TimeTrackingService {
   ): Promise<TimeLogResponseDto> {
     const assignment = await this.prisma.assignment.findUnique({
       where: { id: createDto.assignmentId },
+      include: assignmentBranchInclude,
     });
 
     if (!assignment) {
@@ -54,6 +87,29 @@ export class TimeTrackingService {
       !ability.can('create', subject(SUBJECT, { employeeId }))
     ) {
       employeeId = callerEmployeeId;
+    }
+
+    // A time log may only record hours on the employee's own assignment.
+    if (assignment.employeeId !== employeeId) {
+      throw new BadRequestException(
+        'Time log employee must match the assignment employee',
+      );
+    }
+
+    // Payroll pays VERIFIED time logs at their multiplier, so setting either
+    // on create is a verification decision (B31) — whichever role granted
+    // `create`.
+    // Checked against the concrete row, so a conditional (e.g. branch- or
+    // self-scoped) `verify` grant only covers the rows it matches.
+    const status = createDto.status ?? TimeLogStatus.PENDING;
+    if (status !== TimeLogStatus.PENDING || createDto.multiplier !== 1) {
+      assertCanWrite(
+        ability,
+        'verify',
+        SUBJECT,
+        verifyCandidate(employeeId, assignment),
+        VERIFY_REQUIRED,
+      );
     }
 
     // Verify employee exists
@@ -87,7 +143,7 @@ export class TimeTrackingService {
           ? new Date(createDto.requestDate)
           : null,
         requestReason: createDto.requestReason,
-        status: createDto.status || TimeLogStatus.PENDING,
+        status,
         note: createDto.note,
         createdBy: currentUserId,
         updatedBy: currentUserId,
@@ -176,13 +232,32 @@ export class TimeTrackingService {
     id: number,
     updateDto: UpdateTimeLogDto,
     currentUserId: number,
+    ability: AppAbility,
   ): Promise<TimeLogResponseDto> {
     const existingLog = await this.prisma.timeLog.findUnique({
       where: { id },
+      include: { assignment: { include: assignmentBranchInclude } },
     });
 
     if (!existingLog) {
       throw new NotFoundException(`Time log with ID ${id} not found`);
+    }
+
+    // Changing status or multiplier is a verification decision whatever
+    // grants `update` (B31) — same rule as on create.
+    const changesStatus =
+      updateDto.status !== undefined && updateDto.status !== existingLog.status;
+    const changesMultiplier =
+      updateDto.multiplier !== undefined &&
+      updateDto.multiplier !== Number(existingLog.multiplier);
+    if (changesStatus || changesMultiplier) {
+      assertCanWrite(
+        ability,
+        'verify',
+        SUBJECT,
+        verifyCandidate(existingLog.employeeId, existingLog.assignment),
+        VERIFY_REQUIRED,
+      );
     }
 
     const data: Prisma.TimeLogUpdateInput = {

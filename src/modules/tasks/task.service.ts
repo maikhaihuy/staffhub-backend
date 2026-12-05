@@ -142,11 +142,29 @@ export class TasksService {
     id: number,
     dto: CompleteTaskDto,
     currentUserId: number,
+    ability: AppAbility,
+    callerEmployeeId?: number,
   ): Promise<TaskCompletionResponseDto> {
     const task = await this.findExisting(id);
     const employeeId =
       dto.completedByEmployeeId ??
       (await this.getEmployeeIdForUser(currentUserId));
+
+    // Completing in someone else's name is a supervisor action (B32): it
+    // needs `update` on this concrete task (Manager of its branch, Admin),
+    // whichever role granted `complete`.
+    if (employeeId !== callerEmployeeId) {
+      // Type-level check first: `accessibleBy` throws when no rule exists.
+      const editable =
+        ability.can('update', SUBJECT) &&
+        (await this.prisma.task.findFirst({
+          where: inScope(id, ability, 'update', SUBJECT),
+          select: { id: true },
+        }));
+      if (!editable) {
+        throw new ForbiddenException('You can only complete tasks as yourself');
+      }
+    }
 
     await this.ensureEmployeeCanCompleteTask(task, employeeId);
 

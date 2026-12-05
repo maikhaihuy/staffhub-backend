@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
-import { NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { LeaveRequestsService } from './leave-requests.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
@@ -104,7 +108,10 @@ describe('LeaveRequestsService row-scoping', () => {
 
   describe('create', () => {
     it('ignores a spoofed absenceEmployeeId when the caller is self-scoped', async () => {
-      (prisma.assignment as any).findUnique.mockResolvedValue({ id: 5 });
+      (prisma.assignment as any).findUnique.mockResolvedValue({
+        id: 5,
+        employeeId: 42,
+      });
       (prisma.employee as any).findUnique
         .mockResolvedValueOnce({ id: 42 }) // absence employee lookup
         .mockResolvedValueOnce({ id: 7 }); // replacement employee lookup
@@ -132,7 +139,10 @@ describe('LeaveRequestsService row-scoping', () => {
     });
 
     it('uses the body absenceEmployeeId for an unscoped caller (Manager filing on behalf of another employee)', async () => {
-      (prisma.assignment as any).findUnique.mockResolvedValue({ id: 5 });
+      (prisma.assignment as any).findUnique.mockResolvedValue({
+        id: 5,
+        employeeId: 99,
+      });
       (prisma.employee as any).findUnique
         .mockResolvedValueOnce({ id: 99 })
         .mockResolvedValueOnce({ id: 7 });
@@ -159,8 +169,184 @@ describe('LeaveRequestsService row-scoping', () => {
       );
     });
 
+    it("400s when the absence employee isn't assigned to the shift", async () => {
+      (prisma.assignment as any).findUnique.mockResolvedValue({
+        id: 5,
+        employeeId: 99,
+      });
+      await expect(
+        service.create(
+          {
+            assignmentId: 5,
+            absenceEmployeeId: 42,
+            replacementEmployeeId: 7,
+          } as any,
+          1,
+          scopedAbility(42),
+          42,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect((prisma.leaveRequest as any).create).not.toHaveBeenCalled();
+    });
+
+    describe('status on create (B36)', () => {
+      const approverAbility = caslAbilityFactory.createForUser({
+        permissions: [
+          { action: 'create', subject: 'leave-requests' },
+          { action: 'approve', subject: 'leave-requests' },
+        ],
+      });
+
+      beforeEach(() => {
+        (prisma.assignment as any).findUnique.mockResolvedValue({
+          id: 5,
+          employeeId: 42,
+          subShift: { masterShift: { branchId: 3 } },
+        });
+        (prisma.employee as any).findUnique
+          .mockResolvedValueOnce({ id: 42 })
+          .mockResolvedValueOnce({ id: 7 });
+        (prisma.leaveRequest as any).create.mockResolvedValue({ id: 1 });
+      });
+
+      it.each(['APPROVED', 'REJECTED'])(
+        '403s a non-approver filing a %s leave',
+        async (status) => {
+          await expect(
+            service.create(
+              {
+                assignmentId: 5,
+                absenceEmployeeId: 42,
+                replacementEmployeeId: 7,
+                status,
+              } as any,
+              1,
+              scopedAbility(42),
+              42,
+            ),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expect((prisma.leaveRequest as any).create).not.toHaveBeenCalled();
+          expect(auditLogsService.record).not.toHaveBeenCalled();
+        },
+      );
+
+      it('creates PENDING when status is omitted', async () => {
+        await service.create(
+          {
+            assignmentId: 5,
+            absenceEmployeeId: 42,
+            replacementEmployeeId: 7,
+          } as any,
+          1,
+          scopedAbility(42),
+          42,
+        );
+        expect((prisma.leaveRequest as any).create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ status: 'PENDING' }),
+          }),
+        );
+      });
+
+      it('403s an approver whose grant does not match this row (branch-scoped)', async () => {
+        const otherBranchApprover = caslAbilityFactory.createForUser({
+          managedBranches: [9],
+          permissions: [
+            { action: 'create', subject: 'leave-requests' },
+            {
+              action: 'approve',
+              subject: 'leave-requests',
+              condition: {
+                assignment: {
+                  is: {
+                    subShift: {
+                      is: {
+                        masterShift: {
+                          is: { branchId: { in: '$managedBranches' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        });
+        await expect(
+          service.create(
+            {
+              assignmentId: 5,
+              absenceEmployeeId: 42,
+              replacementEmployeeId: 7,
+              status: 'APPROVED',
+            } as any,
+            1,
+            otherBranchApprover,
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+      });
+
+      it('lets a branch-scoped approver of this branch file an APPROVED leave', async () => {
+        const branchApprover = caslAbilityFactory.createForUser({
+          managedBranches: [3],
+          permissions: [
+            { action: 'create', subject: 'leave-requests' },
+            {
+              action: 'approve',
+              subject: 'leave-requests',
+              condition: {
+                assignment: {
+                  is: {
+                    subShift: {
+                      is: {
+                        masterShift: {
+                          is: { branchId: { in: '$managedBranches' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        });
+        await service.create(
+          {
+            assignmentId: 5,
+            absenceEmployeeId: 42,
+            replacementEmployeeId: 7,
+            status: 'APPROVED',
+          } as any,
+          1,
+          branchApprover,
+        );
+        expect((prisma.leaveRequest as any).create).toHaveBeenCalled();
+      });
+
+      it('lets an approver file an APPROVED leave', async () => {
+        await service.create(
+          {
+            assignmentId: 5,
+            absenceEmployeeId: 42,
+            replacementEmployeeId: 7,
+            status: 'APPROVED',
+          } as any,
+          1,
+          approverAbility,
+        );
+        expect((prisma.leaveRequest as any).create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ status: 'APPROVED' }),
+          }),
+        );
+      });
+    });
+
     it('records an audit log entry on success', async () => {
-      (prisma.assignment as any).findUnique.mockResolvedValue({ id: 5 });
+      (prisma.assignment as any).findUnique.mockResolvedValue({
+        id: 5,
+        employeeId: 42,
+      });
       (prisma.employee as any).findUnique
         .mockResolvedValueOnce({ id: 42 })
         .mockResolvedValueOnce({ id: 7 });
@@ -188,6 +374,60 @@ describe('LeaveRequestsService row-scoping', () => {
           entityId: 1,
         }),
       );
+    });
+  });
+
+  describe('update: status (B36)', () => {
+    const existing = {
+      id: 1,
+      absenceEmployeeId: 42,
+      replacementEmployeeId: 7,
+      status: 'PENDING',
+      assignment: {
+        id: 5,
+        employeeId: 42,
+        subShift: { masterShift: { branchId: 3 } },
+      },
+    };
+    const updaterAbility = caslAbilityFactory.createForUser({
+      permissions: [{ action: 'update', subject: 'leave-requests' }],
+    });
+    const approverAbility = caslAbilityFactory.createForUser({
+      permissions: [
+        { action: 'update', subject: 'leave-requests' },
+        { action: 'approve', subject: 'leave-requests' },
+      ],
+    });
+
+    beforeEach(() => {
+      (prisma.leaveRequest as any).findUnique = jest
+        .fn()
+        .mockResolvedValue(existing);
+      (prisma.leaveRequest as any).update = jest
+        .fn()
+        .mockResolvedValue({ id: 1 });
+    });
+
+    it('403s an updater without approve deciding the leave', async () => {
+      await expect(
+        service.update(1, { status: 'APPROVED' } as any, 9, updaterAbility),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect((prisma.leaveRequest as any).update).not.toHaveBeenCalled();
+    });
+
+    it('lets an updater edit the reason', async () => {
+      await service.update(1, { reason: 'x' } as any, 9, updaterAbility);
+      expect((prisma.leaveRequest as any).update).toHaveBeenCalled();
+    });
+
+    it('lets an approver decide via update', async () => {
+      await service.update(
+        1,
+        { status: 'APPROVED' } as any,
+        9,
+        approverAbility,
+      );
+      expect((prisma.leaveRequest as any).update).toHaveBeenCalled();
     });
   });
 

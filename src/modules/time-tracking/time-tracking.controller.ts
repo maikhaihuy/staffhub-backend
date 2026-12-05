@@ -122,10 +122,15 @@ export class TimeTrackingController {
   async update(
     @Param('id') id: string,
     @Body() updateDto: UpdateTimeLogDto,
+    @AuthenticatedUser() user: AuthenticatedUserDto,
+    @CaslAbility() ability: AppAbility,
   ): Promise<TimeLogResponseDto> {
-    // TODO: Get currentUserId from JWT token
-    const currentUserId = 1; // Placeholder
-    return this.timeTrackingService.update(+id, updateDto, currentUserId);
+    return this.timeTrackingService.update(
+      +id,
+      updateDto,
+      user.userId,
+      ability,
+    );
   }
 
   @RequirePermissions({ action: 'verify', subject: 'time-logs' })

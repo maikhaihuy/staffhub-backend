@@ -12,3 +12,12 @@
 export const EMPLOYEE_OWN_ASSIGNMENTS_CONDITION = {
   employeeId: '$self',
 };
+
+/**
+ * Employee `read:employees`: the caller's own employee record only (B30).
+ * `Employee.userId` is the same link the JWT strategy derives the caller's
+ * `employeeId` from, so no dedicated token is needed.
+ */
+export const EMPLOYEE_OWN_RECORD_CONDITION = {
+  userId: '$self',
+};

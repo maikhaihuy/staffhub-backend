@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AttendanceHistoryService } from './attendance-history.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AttendanceAction } from '@prisma/client';
@@ -49,6 +49,80 @@ describe('AttendanceHistoryService row-scoping', () => {
       prisma as PrismaService,
       { record: jest.fn() } as any,
     );
+  });
+
+  describe('create: MANAGER_ADJUST (B31)', () => {
+    const managerAbility = (managedBranches: number[]) =>
+      caslAbilityFactory.createForUser({
+        managedBranches,
+        permissions: [
+          { action: 'create', subject: 'attendance-history' },
+          {
+            action: 'update',
+            subject: 'assignments',
+            condition: {
+              subShift: {
+                is: {
+                  masterShift: {
+                    is: { branchId: { in: '$managedBranches' } },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      });
+
+    beforeEach(() => {
+      (prisma.assignment as any).findFirst.mockResolvedValue({
+        id: 5,
+        employeeId: 42,
+        subShift: { masterShift: { branchId: 3 } },
+      });
+      (prisma.attendanceHistory as any).create.mockResolvedValue({ id: 1 });
+    });
+
+    it('403s a caller without update on the assignment (own assignment included)', async () => {
+      await expect(
+        service.create(
+          { assignmentId: 5, action: AttendanceAction.MANAGER_ADJUST } as any,
+          1,
+          scopedAbility(42),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect((prisma.attendanceHistory as any).create).not.toHaveBeenCalled();
+    });
+
+    it('403s a manager of another branch', async () => {
+      await expect(
+        service.create(
+          { assignmentId: 5, action: AttendanceAction.MANAGER_ADJUST } as any,
+          1,
+          managerAbility([9]),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it("allows the manager of the assignment's branch", async () => {
+      await service.create(
+        { assignmentId: 5, action: AttendanceAction.MANAGER_ADJUST } as any,
+        1,
+        managerAbility([3]),
+      );
+      expect((prisma.attendanceHistory as any).create).toHaveBeenCalled();
+    });
+
+    it('still allows a self-scoped caller to record a non-adjust action', async () => {
+      await service.create(
+        {
+          assignmentId: 5,
+          action: AttendanceAction.REPLACEMENT_REQUEST,
+        } as any,
+        1,
+        scopedAbility(42),
+      );
+      expect((prisma.attendanceHistory as any).create).toHaveBeenCalled();
+    });
   });
 
   describe('create', () => {

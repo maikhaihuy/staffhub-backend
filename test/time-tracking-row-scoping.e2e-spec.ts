@@ -135,6 +135,19 @@ describe('Time-logs row-scoping (e2e)', () => {
       },
     });
     otherTimeLogId = otherTimeLog.id;
+
+    // The caller's own time log (staff no longer create these themselves —
+    // B31 — so it's seeded directly, as a Manager would record it).
+    await prisma.timeLog.create({
+      data: {
+        assignmentId: ownAssignmentId,
+        employeeId,
+        multiplier: 1,
+        status: TimeLogStatus.PENDING,
+        createdBy: 1,
+        updatedBy: 1,
+      },
+    });
   }, 30000);
 
   afterAll(async () => {
@@ -158,19 +171,12 @@ describe('Time-logs row-scoping (e2e)', () => {
     expect(employeeToken).toBeDefined();
   });
 
-  it("create ignores a spoofed employeeId and uses the caller's own", async () => {
-    const res = await request(app.getHttpServer())
+  it('Employee may not create a time log, even for their own assignment (B31)', async () => {
+    await request(app.getHttpServer())
       .post('/time-tracking')
       .set('Authorization', `Bearer ${employeeToken}`)
-      .send({
-        assignmentId: ownAssignmentId,
-        employeeId: otherEmployeeId, // spoofed — must be ignored
-        multiplier: 1,
-      })
-      .expect(201);
-
-    expect(res.body.employeeId).toBe(employeeId);
-    expect(res.body.employeeId).not.toBe(otherEmployeeId);
+      .send({ assignmentId: ownAssignmentId, employeeId, multiplier: 1 })
+      .expect(403);
   });
 
   it("list only returns the caller's own time logs", async () => {

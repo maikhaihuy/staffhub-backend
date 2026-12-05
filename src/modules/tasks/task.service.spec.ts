@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
 import { accessibleWhere } from '@modules/casl/accessible-where';
 import { LoggerService } from '@common/logger/logger.service';
+import type { JsonObject } from '@common/guards/permission-condition.helper';
 
 const caslAbilityFactory = new CaslAbilityFactory({
   warn: jest.fn(),
@@ -16,7 +17,7 @@ const adminAbility = caslAbilityFactory.createForUser({
 const unscopedAbility = caslAbilityFactory.createForUser({
   permissions: [{ action: 'read', subject: 'tasks' }],
 });
-const TASK_MANAGED_BRANCH_CONDITION = {
+const TASK_MANAGED_BRANCH_CONDITION: JsonObject = {
   OR: [
     { masterShift: { is: { branchId: { in: '$managedBranches' } } } },
     {
@@ -30,6 +31,22 @@ const managedBranchAbility = caslAbilityFactory.createForUser({
   permissions: [
     {
       action: 'read',
+      subject: 'tasks',
+      condition: TASK_MANAGED_BRANCH_CONDITION,
+    },
+  ],
+  managedBranches: [1],
+});
+
+const employeeAbility = caslAbilityFactory.createForUser({
+  employeeId: 7,
+  permissions: [{ action: 'complete', subject: 'tasks' }],
+});
+const managerOfBranch1Update = caslAbilityFactory.createForUser({
+  permissions: [
+    { action: 'complete', subject: 'tasks' },
+    {
+      action: 'update',
       subject: 'tasks',
       condition: TASK_MANAGED_BRANCH_CONDITION,
     },
@@ -265,6 +282,8 @@ describe('TasksService', () => {
         10,
         { completedByEmployeeId: 7 },
         99,
+        employeeAbility,
+        7,
       );
 
       expect(result.completedByEmployeeId).toBe(7);
@@ -299,8 +318,133 @@ describe('TasksService', () => {
       (prisma.assignment as any).findFirst.mockResolvedValue(null);
 
       await expect(
-        service.complete(10, { completedByEmployeeId: 7 }, 99),
+        service.complete(
+          10,
+          { completedByEmployeeId: 7 },
+          99,
+          employeeAbility,
+          7,
+        ),
       ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    describe('completing as someone else (B32)', () => {
+      const dedicatedTask = {
+        id: 10,
+        taskTemplateId: null,
+        masterShiftId: null,
+        subShiftId: 2,
+        title: 'Clean counter',
+        description: null,
+        type: TaskType.DEDICATED,
+        status: TaskStatus.PENDING,
+        sortOrder: 0,
+        dueAt: null,
+        note: null,
+        taskTemplate: null,
+        masterShift: null,
+        subShift: { id: 2, title: 'Morning', masterShiftId: 1 },
+        completion: null,
+        createdAt: new Date(),
+        createdBy: 99,
+        updatedAt: new Date(),
+        updatedBy: 99,
+      };
+
+      beforeEach(() => {
+        (prisma.task as any).findUnique.mockResolvedValue(dedicatedTask);
+        (prisma.assignment as any).findFirst.mockResolvedValue({ id: 5 });
+        (prisma.task as any).update.mockResolvedValue({});
+        (prisma.taskCompletion as any) = {
+          upsert: jest.fn().mockResolvedValue({
+            id: 1,
+            taskId: 10,
+            completedByEmployeeId: 8,
+            completedAt: new Date(),
+            evidence: null,
+            note: null,
+            createdAt: new Date(),
+            createdBy: 99,
+            updatedAt: new Date(),
+            updatedBy: 99,
+          }),
+        };
+      });
+
+      it("403s an employee completing in a colleague's name", async () => {
+        await expect(
+          service.complete(
+            10,
+            { completedByEmployeeId: 8 },
+            99,
+            employeeAbility,
+            7,
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect((prisma.task as any).update).not.toHaveBeenCalled();
+      });
+
+      it('defaults to the caller when completedByEmployeeId is omitted', async () => {
+        (prisma.user as any).findUnique.mockResolvedValue({
+          id: 99,
+          employee: { id: 7 },
+        });
+        await service.complete(10, {}, 99, employeeAbility, 7);
+        expect((prisma.task as any).findFirst).not.toHaveBeenCalled();
+        expect((prisma.taskCompletion as any).upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: expect.objectContaining({ completedByEmployeeId: 7 }),
+          }),
+        );
+      });
+
+      it('treats an explicit own id like an omitted one', async () => {
+        await service.complete(
+          10,
+          { completedByEmployeeId: 7 },
+          99,
+          employeeAbility,
+          7,
+        );
+        expect((prisma.task as any).findFirst).not.toHaveBeenCalled();
+        expect((prisma.taskCompletion as any).upsert).toHaveBeenCalled();
+      });
+
+      it('allows a caller who may update the task (Manager of its branch)', async () => {
+        (prisma.task as any).findFirst.mockResolvedValue({ id: 10 });
+        await service.complete(
+          10,
+          { completedByEmployeeId: 8 },
+          99,
+          managerOfBranch1Update,
+          7,
+        );
+        expect((prisma.task as any).findFirst).toHaveBeenCalledWith({
+          where: {
+            id: 10,
+            AND: [accessibleWhere(managerOfBranch1Update, 'update', 'tasks')],
+          },
+          select: { id: true },
+        });
+        expect((prisma.taskCompletion as any).upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: expect.objectContaining({ completedByEmployeeId: 8 }),
+          }),
+        );
+      });
+
+      it('403s a manager when the task is outside their branches', async () => {
+        (prisma.task as any).findFirst.mockResolvedValue(null);
+        await expect(
+          service.complete(
+            10,
+            { completedByEmployeeId: 8 },
+            99,
+            managerOfBranch1Update,
+            7,
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+      });
     });
   });
 

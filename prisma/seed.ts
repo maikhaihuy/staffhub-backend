@@ -1,6 +1,9 @@
 import { Prisma, PrismaClient, SubShiftType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { EMPLOYEE_OWN_ASSIGNMENTS_CONDITION } from '../src/modules/casl/seeded-conditions';
+import {
+  EMPLOYEE_OWN_ASSIGNMENTS_CONDITION,
+  EMPLOYEE_OWN_RECORD_CONDITION,
+} from '../src/modules/casl/seeded-conditions';
 
 const prisma = new PrismaClient();
 
@@ -496,7 +499,8 @@ async function main() {
   // any record — deferred to row-level scoping).
   //
   // Row-scoped grants: read/create/cancel on time-logs, leave-requests,
-  // assignments, availability, attendance-history, and payroll-entries are
+  // assignments, availability, attendance-history, payroll-entries and
+  // employees (read only) are
   // the plain action with a `$self` condition on Employee's `RolePermission`
   // row (Manager's/Admin's grants of the same actions carry no condition,
   // since they resolve to a *different* RolePermission row pointing at the
@@ -504,7 +508,13 @@ async function main() {
   // (D1).
   const employeeGrants = resolveGrants([
     { subject: 'branches', actions: ['read'] },
-    { subject: 'employees', actions: ['read'] },
+    {
+      subject: 'employees',
+      actions: ['read'],
+      // Own record only (B30): colleagues' phone/email/DOB/address stay
+      // private. Team views get names through their own endpoints.
+      condition: EMPLOYEE_OWN_RECORD_CONDITION,
+    },
     ...SCHEDULING_SUBJECTS.map((subject) => ({ subject, actions: ['read'] })),
     {
       subject: 'assignments',
@@ -524,9 +534,12 @@ async function main() {
       actions: ['read', 'create', 'update', 'delete'],
       condition: { employeeId: '$self' },
     },
+    // No `create` on attendance-history or time-logs (B31, staffhub-docs D3):
+    // staff don't record their own hours — the Manager corrects actual hours,
+    // and payroll pays VERIFIED time logs. Reads stay self-scoped.
     {
       subject: 'attendance-history',
-      actions: ['create', 'read'],
+      actions: ['read'],
       // `is` is required (not the implicit-object shorthand) for CASL's own
       // condition matcher to evaluate this as a to-one relation filter
       // during an instance-level `ability.can()` check — the implicit form
@@ -541,9 +554,11 @@ async function main() {
     },
     {
       subject: 'time-logs',
-      actions: ['create', 'read'],
+      actions: ['read'],
       condition: { employeeId: '$self' },
     },
+    // Completing as someone else needs `update:tasks` (B32), which Employee
+    // lacks, so this is effectively "complete as self".
     { subject: 'tasks', actions: ['complete'] },
     {
       subject: 'payroll-entries',
