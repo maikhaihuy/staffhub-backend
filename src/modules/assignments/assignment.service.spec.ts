@@ -301,6 +301,37 @@ describe('AssignmentsService', () => {
     });
   });
 
+  describe('remove', () => {
+    it('resets the linked registration to REGISTERED in the same transaction', async () => {
+      (prisma.assignment as any).findFirst.mockResolvedValue({
+        id: 5,
+        availabilityId: 8,
+      });
+      await service.remove(5, 99, adminAbility);
+      expect(prisma.$transaction).toHaveBeenCalled();
+      expect((prisma.assignment as any).delete).toHaveBeenCalledWith({
+        where: { id: 5 },
+      });
+      expect((prisma.availability as any).update).toHaveBeenCalledWith({
+        where: { id: 8 },
+        data: { status: AvailabilityStatus.REGISTERED, updatedBy: 99 },
+      });
+      expect(auditLogsService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'delete', entityId: 5 }),
+      );
+    });
+
+    it('touches no registration when the assignment has none', async () => {
+      (prisma.assignment as any).findFirst.mockResolvedValue({
+        id: 5,
+        availabilityId: null,
+      });
+      await service.remove(5, 99, adminAbility);
+      expect((prisma.assignment as any).delete).toHaveBeenCalled();
+      expect((prisma.availability as any).update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('closed khung (Nghỉ / Đóng cửa)', () => {
     const closedMessage = 'Khung đã nghỉ hoặc ngày đóng cửa, không thể phân ca';
     const khung = (isClosed: boolean, dayClosed: boolean) => ({

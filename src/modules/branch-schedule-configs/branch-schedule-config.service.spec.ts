@@ -44,7 +44,6 @@ describe('BranchScheduleConfigService', () => {
   const config = {
     id: 1,
     branchId: 2,
-    allowCustomAvailabilityTime: false,
     availabilityOpenDaysBefore: 7,
     availabilityCloseHoursBefore: 12,
     scheduleGenerationDay: 25,

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -9,7 +10,7 @@ import { PrismaService } from '@modules/prisma/prisma.service';
 import { CaslAbilityFactory } from '@modules/casl/casl-ability.factory';
 import { LoggerService } from '@common/logger/logger.service';
 import { AvailabilityStatus } from '@prisma/client';
-import { EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION } from '@modules/casl/seeded-conditions';
+import { EMPLOYEE_OWN_ASSIGNMENTS_CONDITION } from '@modules/casl/seeded-conditions';
 import { AuthenticatedUserDto } from '@modules/auth/dto/authenticated-user.dto';
 
 /** Sat 05/12/2026 22:00 shop time: week 07/12 is still open (deadline Sun 00:00). */
@@ -108,6 +109,7 @@ describe('AvailabilityService row-scoping', () => {
         update: jest.fn(),
       } as any,
       subShift: { findUnique: jest.fn().mockResolvedValue(khung()) } as any,
+      assignment: { findUnique: jest.fn().mockResolvedValue(null) } as any,
       branchScheduleConfig: {
         findUnique: jest.fn().mockResolvedValue(null),
       } as any,
@@ -299,7 +301,7 @@ describe('AvailabilityService row-scoping', () => {
     });
   });
 
-  describe('draft assignment masking', () => {
+  describe('stored status (no draft masking)', () => {
     const row = (
       publishedAt: Date | null,
       status: AvailabilityStatus = AvailabilityStatus.ASSIGNED,
@@ -338,7 +340,7 @@ describe('AvailabilityService row-scoping', () => {
         {
           action: 'read',
           subject: 'assignments',
-          condition: EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION,
+          condition: EMPLOYEE_OWN_ASSIGNMENTS_CONDITION,
         },
       ],
     });
@@ -358,57 +360,25 @@ describe('AvailabilityService row-scoping', () => {
     });
     const range = [new Date('2026-12-07'), new Date('2026-12-14')] as const;
 
-    it('shows ASSIGNED as REGISTERED to an employee while the day is a draft', async () => {
+    it('returns ASSIGNED to its employee while the day is a draft', async () => {
       (prisma.availability as any).findMany.mockResolvedValue([row(null)]);
       const [result] = await service.findAll(...range, employeeAbility);
-      expect(result.status).toBe(AvailabilityStatus.REGISTERED);
+      expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
     });
 
-    it('shows ASSIGNED once the day is published', async () => {
-      (prisma.availability as any).findFirst.mockResolvedValue(row(new Date()));
+    it('returns ASSIGNED from findOne on a draft day', async () => {
+      (prisma.availability as any).findFirst.mockResolvedValue(row(null));
       const result = await service.findOne(7, employeeAbility);
       expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
     });
 
-    it('never masks for a manager of the branch', async () => {
+    it('returns ASSIGNED to a manager of the branch', async () => {
       (prisma.availability as any).findMany.mockResolvedValue([row(null)]);
       const [result] = await service.findAll(...range, managerOfBranch1);
       expect(result.status).toBe(AvailabilityStatus.ASSIGNED);
     });
-
-    it('masks the update response too', async () => {
-      (prisma.availability as any).findUnique.mockResolvedValue(row(null));
-      (prisma.availability as any).update = jest
-        .fn()
-        .mockResolvedValue({ ...row(null), note: 'đổi' });
-      const result = await service.update(
-        7,
-        { note: 'đổi' },
-        1,
-        employeeAbility,
-      );
-      expect(result.status).toBe(AvailabilityStatus.REGISTERED);
-    });
-
-    it('leaves other statuses untouched', async () => {
-      (prisma.availability as any).findMany.mockResolvedValue([
-        row(null, AvailabilityStatus.CANCELLED),
-      ]);
-      const [result] = await service.findAll(...range, employeeAbility);
-      expect(result.status).toBe(AvailabilityStatus.CANCELLED);
-    });
   });
   describe('registration rules', () => {
-    const createAbility = caslAbilityFactory.createForUser({
-      employeeId: 42,
-      permissions: [
-        {
-          action: 'create',
-          subject: 'availability',
-          condition: { employeeId: '$self' },
-        },
-      ],
-    });
     const dto = { employeeId: 42, subShiftId: 3 };
     const created = {
       id: 9,
@@ -432,7 +402,7 @@ describe('AvailabilityService row-scoping', () => {
     describe('create', () => {
       it('creates REGISTERED before the deadline at an own branch', async () => {
         (prisma.availability as any).create.mockResolvedValue(created);
-        await service.create(dto, caller(1, 42), createAbility);
+        await service.create(dto, caller(1, 42));
         expect((prisma.availability as any).create).toHaveBeenCalledWith(
           expect.objectContaining({
             data: expect.objectContaining({
@@ -444,7 +414,7 @@ describe('AvailabilityService row-scoping', () => {
 
       it('rejects a khung at another branch with 403 BRANCH_NOT_MEMBER', async () => {
         const error = await expectCode(
-          service.create(dto, caller(1, 42, [2]), createAbility),
+          service.create(dto, caller(1, 42, [2])),
           'BRANCH_NOT_MEMBER',
         );
         expect(error).toBeInstanceOf(ForbiddenException);
@@ -457,7 +427,7 @@ describe('AvailabilityService row-scoping', () => {
       ])('rejects %s with 409 SHIFT_CLOSED', async (_label, flags) => {
         (prisma.subShift as any).findUnique.mockResolvedValue(khung(flags));
         const error = await expectCode(
-          service.create(dto, caller(1, 42), createAbility),
+          service.create(dto, caller(1, 42)),
           'SHIFT_CLOSED',
         );
         expect(error).toBeInstanceOf(ConflictException);
@@ -467,7 +437,7 @@ describe('AvailabilityService row-scoping', () => {
       it('rejects after the deadline with 409 REGISTRATION_CLOSED', async () => {
         jest.setSystemTime(AFTER_DEADLINE);
         const error = await expectCode(
-          service.create(dto, caller(1, 42), createAbility),
+          service.create(dto, caller(1, 42)),
           'REGISTRATION_CLOSED',
         );
         expect(error).toBeInstanceOf(ConflictException);
@@ -481,7 +451,7 @@ describe('AvailabilityService row-scoping', () => {
         // Sat 05/12 08:00 shop time, past a Sat 00:00 deadline
         jest.setSystemTime(new Date('2026-12-05T01:00:00Z'));
         await expectCode(
-          service.create(dto, caller(1, 42), createAbility),
+          service.create(dto, caller(1, 42)),
           'REGISTRATION_CLOSED',
         );
         expect(
@@ -493,18 +463,14 @@ describe('AvailabilityService row-scoping', () => {
 
       it('still 404s on a missing khung before the branch check', async () => {
         (prisma.subShift as any).findUnique.mockResolvedValue(null);
-        await expect(
-          service.create(dto, caller(1, 42, []), createAbility),
-        ).rejects.toThrow(NotFoundException);
+        await expect(service.create(dto, caller(1, 42, []))).rejects.toThrow(
+          NotFoundException,
+        );
       });
 
       it('still 403s when registering for another employee', async () => {
         await expect(
-          service.create(
-            { ...dto, employeeId: 7 },
-            caller(1, 42),
-            createAbility,
-          ),
+          service.create({ ...dto, employeeId: 7 }, caller(1, 42)),
         ).rejects.toThrow(
           'Employees can only create availability for themselves',
         );
@@ -518,14 +484,14 @@ describe('AvailabilityService row-scoping', () => {
       });
 
       it('updates before the deadline', async () => {
-        await service.update(7, { note: 'x' }, 1, createAbility);
+        await service.update(7, { note: 'x' }, caller(1, 42));
         expect((prisma.availability as any).update).toHaveBeenCalled();
       });
 
       it('rejects after the deadline', async () => {
         jest.setSystemTime(AFTER_DEADLINE);
         await expectCode(
-          service.update(7, { note: 'x' }, 1, createAbility),
+          service.update(7, { note: 'x' }, caller(1, 42)),
           'REGISTRATION_CLOSED',
         );
         expect((prisma.availability as any).update).not.toHaveBeenCalled();
@@ -536,9 +502,90 @@ describe('AvailabilityService row-scoping', () => {
           khung({ isClosed: true }),
         );
         await expectCode(
-          service.update(7, { note: 'x' }, 1, createAbility),
+          service.update(7, { note: 'x' }, caller(1, 42)),
           'SHIFT_CLOSED',
         );
+      });
+
+      describe('ALREADY_ASSIGNED lock', () => {
+        beforeEach(() => {
+          (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        });
+
+        it('rejects with 409 when the employee holds an assignment on the khung', async () => {
+          const error = await expectCode(
+            service.update(7, { note: 'x' }, caller(1, 42)),
+            'ALREADY_ASSIGNED',
+          );
+          expect(error).toBeInstanceOf(ConflictException);
+          expect((prisma.assignment as any).findUnique).toHaveBeenCalledWith({
+            where: { employeeId_subShiftId: { employeeId: 42, subShiftId: 3 } },
+            select: { id: true },
+          });
+          expect((prisma.availability as any).update).not.toHaveBeenCalled();
+        });
+
+        it('wins over the deadline and closed checks', async () => {
+          jest.setSystemTime(AFTER_DEADLINE);
+          (prisma.subShift as any).findUnique.mockResolvedValue(
+            khung({ isClosed: true }),
+          );
+          await expectCode(
+            service.update(7, { note: 'x' }, caller(1, 42)),
+            'ALREADY_ASSIGNED',
+          );
+        });
+      });
+
+      describe('window', () => {
+        const at = (hhmm: string) => `2026-12-07T${hhmm}:00.000Z`;
+
+        it('clears the window on null/null', async () => {
+          await service.update(
+            7,
+            { startTime: null, endTime: null },
+            caller(1, 42),
+          );
+          expect((prisma.availability as any).update).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({ startTime: null, endTime: null }),
+            }),
+          );
+        });
+
+        it('leaves the window unchanged when both are omitted', async () => {
+          await service.update(7, { note: 'x' }, caller(1, 42));
+          const { data } = (prisma.availability as any).update.mock.calls[0][0];
+          expect(data).not.toHaveProperty('startTime');
+          expect(data).not.toHaveProperty('endTime');
+        });
+
+        it('sets a window inside the khung', async () => {
+          await service.update(
+            7,
+            { startTime: at('09:00'), endTime: at('11:00') },
+            caller(1, 42),
+          );
+          expect((prisma.availability as any).update).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({
+                startTime: new Date(at('09:00')),
+                endTime: new Date(at('11:00')),
+              }),
+            }),
+          );
+        });
+
+        it.each([
+          ['null + value', { startTime: null, endTime: at('11:00') }],
+          ['value + omitted', { startTime: at('09:00') }],
+          ['null + omitted', { endTime: null }],
+        ])('rejects %s with 400', async (_label, dto) => {
+          await expect(
+            service.update(7, dto, caller(1, 42)),
+          ).rejects.toBeInstanceOf(BadRequestException);
+          expect((prisma.availability as any).update).not.toHaveBeenCalled();
+        });
       });
     });
 
@@ -559,6 +606,31 @@ describe('AvailabilityService row-scoping', () => {
 
       it("lets an Admin remove someone else's row after the deadline", async () => {
         jest.setSystemTime(AFTER_DEADLINE);
+        await service.remove(7, caller(5, undefined), deleteAbility(true, 1));
+        expect((prisma.availability as any).delete).toHaveBeenCalled();
+      });
+
+      it('rejects withdrawing an own assigned registration with 409 ALREADY_ASSIGNED', async () => {
+        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        const error = await expectCode(
+          service.remove(7, caller(1, 42), deleteAbility(false, 42)),
+          'ALREADY_ASSIGNED',
+        );
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((prisma.availability as any).delete).not.toHaveBeenCalled();
+      });
+
+      it('checks the lock before the deadline', async () => {
+        jest.setSystemTime(AFTER_DEADLINE);
+        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
+        await expectCode(
+          service.remove(7, caller(1, 42), deleteAbility(false, 42)),
+          'ALREADY_ASSIGNED',
+        );
+      });
+
+      it("lets an Admin remove someone else's assigned row", async () => {
+        (prisma.assignment as any).findUnique.mockResolvedValue({ id: 11 });
         await service.remove(7, caller(5, undefined), deleteAbility(true, 1));
         expect((prisma.availability as any).delete).toHaveBeenCalled();
       });

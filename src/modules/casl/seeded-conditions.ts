@@ -5,13 +5,10 @@
  */
 
 /**
- * Employee `read:assignments`: own assignments of **published** days only
- * (weekly-schedule-lifecycle). A draft day's roster — the caller's own row
- * included — stays hidden until the manager publishes the week.
+ * Employee `read:assignments`: own assignments only, draft (Nháp) days
+ * included (weekly-schedule-lifecycle, D8). Draft-ness stays visible via
+ * `masterShift.publishedAt`; colleagues' rows are never readable.
  */
-export const EMPLOYEE_PUBLISHED_ASSIGNMENTS_CONDITION = {
+export const EMPLOYEE_OWN_ASSIGNMENTS_CONDITION = {
   employeeId: '$self',
-  subShift: {
-    is: { masterShift: { is: { publishedAt: { not: null } } } },
-  },
 };

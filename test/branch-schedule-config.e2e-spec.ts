@@ -74,12 +74,20 @@ describe('BranchScheduleConfig (e2e)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         branchId,
-        allowCustomAvailabilityTime: true,
         availabilityOpenDaysBefore: 7,
       })
       .expect(201);
     expect(res.body.branchId).toBe(branchId);
+    expect(res.body).not.toHaveProperty('allowCustomAvailabilityTime');
     configId = res.body.id as number;
+  });
+
+  it('rejects the removed allowCustomAvailabilityTime field (400)', async () => {
+    await request(app.getHttpServer())
+      .post('/branch-schedule-configs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ branchId, allowCustomAvailabilityTime: true })
+      .expect(400);
   });
 
   it('rejects a second config for the same branch (400)', async () => {

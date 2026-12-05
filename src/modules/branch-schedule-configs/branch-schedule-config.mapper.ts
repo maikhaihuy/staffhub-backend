@@ -9,7 +9,6 @@ export class BranchScheduleConfigMapper {
     return {
       id: config.id,
       branchId: config.branchId,
-      allowCustomAvailabilityTime: config.allowCustomAvailabilityTime,
       availabilityOpenDaysBefore: config.availabilityOpenDaysBefore,
       availabilityCloseHoursBefore: config.availabilityCloseHoursBefore,
       scheduleGenerationDay: config.scheduleGenerationDay,
