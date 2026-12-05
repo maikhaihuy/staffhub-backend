@@ -1,6 +1,19 @@
-## MODIFIED Requirements
+## REMOVED Requirements
 
 ### Requirement: Employee sees own assignments of published days only
+**Reason**: D8 — staff see their own assignments on draft days too; replaced by "Employee sees own
+assignments, draft days included".
+**Migration**: re-seed (Employee `read:assignments` condition becomes `{ employeeId: "$self" }`).
+
+### Requirement: Availability does not reveal draft assignments
+**Reason**: D8 — staff may see their own draft assignments, so an `ASSIGNED` registration is no
+longer shown as `REGISTERED`.
+**Migration**: none for clients; `/availability` now returns the stored status. The frontend greys
+draft assignments itself (B23).
+
+## ADDED Requirements
+
+### Requirement: Employee sees own assignments, draft days included
 The seeded `Employee` role's `read` grant on `assignments` SHALL be `{ employeeId: "$self" }`, so an
 employee sees their own assignments as soon as they are created, on draft (unpublished) days too
 (D8). `GET /assignments` and `GET /assignments/:id` SHALL still never return another employee's
@@ -16,16 +29,6 @@ visible through its master shift's `publishedAt`.
 - **GIVEN** Bình is assigned Sáng of Mon 07/12
 - **WHEN** An calls `GET /assignments/<Bình's assignment id>`
 - **THEN** the system responds `404`
-
-## REMOVED Requirements
-
-### Requirement: Availability does not reveal draft assignments
-**Reason**: D8 — staff may see their own draft assignments, so an `ASSIGNED` registration is no
-longer shown as `REGISTERED`.
-**Migration**: none for clients; `/availability` now returns the stored status. The frontend greys
-draft assignments itself (B23).
-
-## ADDED Requirements
 
 ### Requirement: An assigned registration is locked for staff
 `PATCH /availability/:id` and `DELETE /availability/:id` on the caller's own registration SHALL be

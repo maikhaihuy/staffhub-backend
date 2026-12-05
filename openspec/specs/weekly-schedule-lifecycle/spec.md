@@ -3,11 +3,10 @@
 ## Purpose
 
 How a branch's schedule moves through the week: the manager opens a week (Nháp), staff register,
-the manager publishes it (Đã chốt), and days or khung can be closed (Đóng cửa / Nghỉ). Staff never
-see assignments of a day that is not published.
-
+the manager publishes it (Đã chốt), and days or khung can be closed (Đóng cửa / Nghỉ). Staff see
+their own assignments as soon as they are made, draft days included, never a colleague's; once
+assigned, their registration is locked.
 ## Requirements
-
 ### Requirement: Shifts carry a published timestamp and closed flags
 The system SHALL store `publishedAt` (nullable; `null` = draft, Nháp) and `isClosed` (default
 `false`) on every master shift, and `isClosed` (default `false`) on every sub shift, and SHALL
@@ -134,33 +133,6 @@ SHALL respond `409` when the target khung is effectively closed.
 - **GIVEN** the master shift of Fri 11/12 is closed
 - **WHEN** the manager creates an assignment on any of its khung
 - **THEN** the system responds `409` and no assignment is created
-
-### Requirement: Employee sees own assignments of published days only
-The seeded `Employee` role's `read` grant on `assignments` SHALL be
-`{ employeeId: "$self", subShift: { is: { masterShift: { is: { publishedAt: { not: null } } } } } }`,
-so `GET /assignments` omits, and `GET /assignments/:id` answers `404` for, any assignment of an
-unpublished day, the caller's own included. Master shifts and sub shifts of unpublished days, with
-their flags, stay readable. Manager and Admin visibility is unchanged.
-
-#### Scenario: Draft assignment hidden
-- **GIVEN** An is assigned Sáng of Mon 07/12 and the week is unpublished
-- **WHEN** An calls `GET /assignments`
-- **THEN** that assignment is not in the result, and `GET /master-shifts?from=2026-12-07&to=2026-12-07`
-  still returns Mon 07/12 with its khung
-
-#### Scenario: Published assignment visible
-- **WHEN** the manager publishes week 07/12 and An calls `GET /assignments`
-- **THEN** An's Sáng assignment of Mon 07/12 is in the result
-
-### Requirement: Availability does not reveal draft assignments
-Wherever availability is returned through `/availability` (list, get, create and update
-responses), a row with status `ASSIGNED` SHALL be returned as `REGISTERED` when the caller may not
-read the assignment it led to.
-
-#### Scenario: Status masked until published
-- **GIVEN** Bình's availability on Sáng of Mon 07/12 led to an assignment and the week is unpublished
-- **WHEN** Bình calls `GET /availability`
-- **THEN** that availability has `status: "REGISTERED"`; after the week is published it has `status: "ASSIGNED"`
 
 ### Requirement: Staff registration closes at the week's deadline
 Creating, updating or deleting one's own availability SHALL be rejected with `409` and a
@@ -292,3 +264,69 @@ khung without planned times in the body, the planned window SHALL be cleared.
 - **GIVEN** Bình's assignment on Sáng has planned `10:00–12:00`
 - **WHEN** the manager moves it to Trưa without planned times
 - **THEN** the assignment is on Trưa with no planned window
+
+### Requirement: Employee sees own assignments, draft days included
+The seeded `Employee` role's `read` grant on `assignments` SHALL be `{ employeeId: "$self" }`, so an
+employee sees their own assignments as soon as they are created, on draft (unpublished) days too
+(D8). `GET /assignments` and `GET /assignments/:id` SHALL still never return another employee's
+assignment to an Employee. Manager and Admin visibility is unchanged. Whether a day is a draft stays
+visible through its master shift's `publishedAt`.
+
+#### Scenario: Draft assignment visible to its employee
+- **GIVEN** An is assigned Sáng of Mon 07/12 and the week is unpublished
+- **WHEN** An calls `GET /assignments`
+- **THEN** that assignment is in the result, and its master shift has `publishedAt: null`
+
+#### Scenario: Other employees' assignments stay hidden
+- **GIVEN** Bình is assigned Sáng of Mon 07/12
+- **WHEN** An calls `GET /assignments/<Bình's assignment id>`
+- **THEN** the system responds `404`
+
+### Requirement: An assigned registration is locked for staff
+`PATCH /availability/:id` and `DELETE /availability/:id` on the caller's own registration SHALL be
+rejected with `409`, message "Bạn đã được xếp ca này, liên hệ quản lý để đổi" and `details.code:
+"ALREADY_ASSIGNED"`, when the employee holds an assignment on that khung (published or draft,
+linked to the registration or not), or while an assignment is still linked to that registration.
+This check SHALL run before the closed-khung and deadline
+checks. An Admin deleting another employee's registration is not affected.
+
+#### Scenario: Withdraw after being assigned
+- **GIVEN** An registered Sáng of Mon 07/12 and the manager assigned An there (week still draft)
+- **WHEN** An calls `DELETE /availability/:id` before the deadline
+- **THEN** the system responds `409` with `details.code: "ALREADY_ASSIGNED"` and the registration
+  and assignment are unchanged
+
+#### Scenario: Change the window after being assigned
+- **WHEN** An calls `PATCH /availability/:id` with a new window
+- **THEN** the system responds `409` with `details.code: "ALREADY_ASSIGNED"`
+
+#### Scenario: Not assigned yet
+- **GIVEN** An registered Trưa and has no assignment there
+- **WHEN** An withdraws it before the deadline
+- **THEN** the registration is deleted
+
+### Requirement: Clearing a registration window
+`PATCH /availability/:id` SHALL accept `startTime: null` and `endTime: null` together to clear a
+custom window (back to the whole khung). Omitted fields SHALL leave the window unchanged. Exactly
+one of them `null`, or one `null` and the other a time, SHALL be rejected with `400`.
+
+#### Scenario: Back to whole khung
+- **GIVEN** Bình registered Sáng `10:00–12:00`
+- **WHEN** Bình sends `PATCH /availability/:id` `{ "startTime": null, "endTime": null }`
+- **THEN** the registration has `startTime: null` and `endTime: null`
+
+#### Scenario: Half cleared
+- **WHEN** Bình sends `{ "startTime": null, "endTime": "2026-12-07T12:00:00.000Z" }`
+- **THEN** the system responds `400`
+
+### Requirement: Unassigning resets the registration
+When an assignment linked to a registration is deleted, the system SHALL set that registration's
+status back to `REGISTERED` in the same transaction, and SHALL audit that change on the
+`availability` subject (`action: 'update'`) in the same transaction; the assignment's own `delete`
+audit row is written in it too. Assigning from a registration audits its `ASSIGNED` flip the same way.
+
+#### Scenario: Manager removes an assignment
+- **GIVEN** An's registration on Sáng is `ASSIGNED` through an assignment
+- **WHEN** the manager calls `DELETE /assignments/:id`
+- **THEN** An's registration has status `REGISTERED`
+

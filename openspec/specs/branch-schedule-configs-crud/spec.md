@@ -7,15 +7,17 @@ availability windows, generation-day settings) as a standalone top-level
 resource, consistent with `employee-hourly-rates`, plus a convenience lookup by
 `branchId`. This change adds only the CRUD surface; consuming the config in
 scheduling logic is a separate, future change.
-
 ## Requirements
-
 ### Requirement: Branch schedule configs can be created, read, updated, and deleted
-The system SHALL provide CRUD endpoints for `BranchScheduleConfig` under `/branch-schedule-configs`, gated by `@RequirePermissions({ action, subject: 'branch-schedule-configs' })`, following the module structure (`module.ts`/`service.ts`/`controller.ts`/`mapper.ts`/`types.ts`/`dto`) used by `employees`.
+The system SHALL provide CRUD endpoints for `BranchScheduleConfig` under `/branch-schedule-configs`, gated by `@RequirePermissions({ action, subject: 'branch-schedule-configs' })`, following the module structure (`module.ts`/`service.ts`/`controller.ts`/`mapper.ts`/`types.ts`/`dto`) used by `employees`. The config SHALL NOT have an `allowCustomAvailabilityTime` field: partial registration windows are always allowed, and a request carrying that field SHALL be rejected with `400`.
 
 #### Scenario: Create and fetch a config
-- **WHEN** a client with `create` permission submits a `branchId` and scheduling fields (`allowCustomAvailabilityTime`, `availabilityOpenDaysBefore`, `availabilityCloseHoursBefore`, `scheduleGenerationDay`, `note`)
-- **THEN** a `BranchScheduleConfig` is created and `GET /branch-schedule-configs/:id` returns it via the module's mapper
+- **WHEN** a client with `create` permission submits a `branchId` and scheduling fields (`availabilityOpenDaysBefore`, `availabilityCloseHoursBefore`, `scheduleGenerationDay`, `maxKhungPerDay`, `note`)
+- **THEN** a `BranchScheduleConfig` is created and `GET /branch-schedule-configs/:id` returns it via the module's mapper, without `allowCustomAvailabilityTime`
+
+#### Scenario: Removed field is rejected
+- **WHEN** a client sends `allowCustomAvailabilityTime` in a create or update body
+- **THEN** the system responds `400`
 
 #### Scenario: Lookup by branch id
 - **WHEN** a client calls `GET /branch-schedule-configs/branch/:branchId`
@@ -49,3 +51,4 @@ validation capability.
 #### Scenario: Invalid limit
 - **WHEN** a request sends `maxKhungPerDay: 0`
 - **THEN** the system responds `400` with a field error on `maxKhungPerDay`
+
