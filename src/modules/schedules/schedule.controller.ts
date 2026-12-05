@@ -24,6 +24,7 @@ import { CaslAbility } from '@modules/auth/decorators/casl-ability.decorator';
 import type { AppAbility } from '@modules/casl/casl-ability.factory';
 import { OpenWeekDto } from './dto/open-week.dto';
 import { WeekScheduleResponseDto } from './dto/week-schedule-response.dto';
+import { ScheduleWarningDto } from './dto/schedule-warning.dto';
 import { SchedulesService } from './schedule.service';
 
 @ApiTags('schedules')
@@ -61,6 +62,23 @@ export class SchedulesController {
     @CaslAbility() ability: AppAbility,
   ) {
     return this.service.getWeek(weekStart, branchId, ability);
+  }
+
+  @RequirePermissions({ action: 'generate', subject: 'master-shifts' })
+  @Get(':weekStart/validation')
+  @ApiOperation({
+    summary: 'Rule warnings for a planned week',
+    description:
+      'Hard-rule warnings (registration, termination, khung per day, probation company, headcount, coverage, capacity) for every day of the week, published or not. Never blocks anything. A week that was not opened returns [].',
+  })
+  @ApiQuery({ name: 'branchId', type: Number })
+  @ApiOkResponse({ type: ScheduleWarningDto, isArray: true })
+  validateWeek(
+    @Param('weekStart') weekStart: string,
+    @Query('branchId', ParseIntPipe) branchId: number,
+    @CaslAbility() ability: AppAbility,
+  ) {
+    return this.service.validateWeek(weekStart, branchId, ability);
   }
 
   @RequirePermissions({ action: 'publish', subject: 'master-shifts' })

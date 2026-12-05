@@ -17,6 +17,7 @@ import {
 } from '@modules/master-shifts/master-shift.types';
 import { toWorkDate } from '@common/helpers/shift-time.helper';
 import {
+  isEffectivelyClosed,
   isRegistrationClosed,
   parseWeekStart,
   registrationDeadline,
@@ -24,8 +25,15 @@ import {
 } from '@common/helpers/schedule.helper';
 import { OpenWeekDto } from './dto/open-week.dto';
 import { WeekScheduleResponseDto } from './dto/week-schedule-response.dto';
+import { ScheduleWarningDto } from './dto/schedule-warning.dto';
 import { ScheduleMapper } from './schedule.mapper';
-import { weekMasterShiftInclude } from './schedule.types';
+import {
+  ValidationMasterShift,
+  weekMasterShiftInclude,
+  weekValidationInclude,
+} from './schedule.types';
+import { validateWeek } from './schedule-validation';
+import { ValidationDay } from './schedule-validation.types';
 
 const MASTER_SHIFTS = 'master-shifts';
 /** Audit subject for week-level actions (entityId = branch id). */
@@ -173,6 +181,85 @@ export class SchedulesService {
     });
 
     return this.readWeek(branchId, weekStart, ability);
+  }
+
+  /**
+   * Rule warnings for one branch week (schedule-rule-validation). Same gate
+   * as the planning view; a week that was not opened yields `[]`. Read-only:
+   * warnings never block anything.
+   */
+  async validateWeek(
+    weekStartInput: string,
+    branchId: number,
+    ability: AppAbility,
+  ): Promise<ScheduleWarningDto[]> {
+    const weekStart = parseWeekStart(weekStartInput);
+    await this.ensureBranch(branchId);
+    assertCanWrite(ability, 'generate', MASTER_SHIFTS, { branchId });
+    const dates = weekDates(weekStart);
+
+    const [config, coverage, shifts] = await Promise.all([
+      this.prisma.branchScheduleConfig.findUnique({ where: { branchId } }),
+      this.prisma.coverageRequirement.findMany({ where: { branchId } }),
+      this.prisma.masterShift.findMany({
+        where: { branchId, workDate: { gte: dates[0], lte: dates[6] } },
+        include: weekValidationInclude(
+          accessibleWhere(ability, 'read', 'assignments'),
+          accessibleWhere(ability, 'read', 'availability'),
+        ),
+        orderBy: [{ workDate: 'asc' }, { startTime: 'asc' }],
+      }),
+    ]);
+    if (shifts.length === 0) return [];
+
+    return validateWeek({
+      maxKhungPerDay: config?.maxKhungPerDay ?? null,
+      coverage: coverage.map((row) => ({
+        daysOfWeek: row.daysOfWeek,
+        startTime: row.startTime,
+        endTime: row.endTime,
+        minHeadcount: row.minHeadcount,
+      })),
+      days: SchedulesService.toValidationDays(shifts),
+    });
+  }
+
+  /**
+   * One validation day per work date. A date may hold several master shifts
+   * (unique per title): their khung are merged, a khung is closed when it or
+   * its master shift is, and the day is closed only when all of them are.
+   */
+  private static toValidationDays(
+    shifts: ValidationMasterShift[],
+  ): ValidationDay[] {
+    const byDate = new Map<number, ValidationDay>();
+    for (const shift of shifts) {
+      const key = toWorkDate(shift.workDate).getTime();
+      const day = byDate.get(key) ?? {
+        workDate: shift.workDate,
+        isClosed: true,
+        khung: [],
+      };
+      day.isClosed = day.isClosed && shift.isClosed;
+      for (const sub of shift.subShifts) {
+        day.khung.push({
+          id: sub.id,
+          title: sub.title,
+          startTime: sub.startTime,
+          endTime: sub.endTime,
+          isClosed: isEffectivelyClosed({
+            isClosed: sub.isClosed,
+            masterShift: shift,
+          }),
+          requiredHeadcount: sub.requiredHeadcount,
+          maxAssignments: sub.maxAssignments,
+          assignments: sub.assignments,
+          registrations: sub.availabilities,
+        });
+      }
+      byDate.set(key, day);
+    }
+    return [...byDate.values()];
   }
 
   private async readWeek(

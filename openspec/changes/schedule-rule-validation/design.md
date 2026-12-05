@@ -118,7 +118,7 @@ Unit tests replay two accepted sheet weeks, names replaced (`Lịch kế hoạch
   short (both 9-12), Sun 06/12 Tối empty and CN 10:00–12:00 2/3; registrations assumed to match.
 - Tân Tạo 17/11–23/11/2026 (4 overlapping khung, định mức 1–1–1–2, T7 no Tối, CN no Chiều — TT-04 on
   the edited draft), with one employee in probation 17/11–27/11. Expected warnings include
-  `PROBATION_WITHOUT_OFFICIAL` where the probation employee was alone (e.g. Tue 17/11 08:00–09:00) —
+  `PROBATION_WITHOUT_OFFICIAL` where the probation employee was alone (Tue 17/11 08:00–10:00: the colleague came at 9h, clipped to Giữa's 10h) —
   a rule the sheet never checked; the test documents each such difference in a comment.
 Where a sheet entry goes outside its khung (not representable after P2b), the fixture uses the
 nearest valid window and says so.
