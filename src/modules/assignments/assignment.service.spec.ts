@@ -127,6 +127,15 @@ describe('AssignmentsService', () => {
         subject: 'assignments',
         entityId: 10,
       }),
+      prisma,
+    );
+    expect(auditLogsService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'update',
+        subject: 'availability',
+        entityId: 3,
+      }),
+      prisma,
     );
   });
 
@@ -316,8 +325,18 @@ describe('AssignmentsService', () => {
         where: { id: 8 },
         data: { status: AvailabilityStatus.REGISTERED, updatedBy: 99 },
       });
+      // Both audit rows are written with the transaction client.
       expect(auditLogsService.record).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'delete', entityId: 5 }),
+        prisma,
+      );
+      expect(auditLogsService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'update',
+          subject: 'availability',
+          entityId: 8,
+        }),
+        prisma,
       );
     });
 

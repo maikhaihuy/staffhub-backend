@@ -25,7 +25,11 @@ applies it. `present()` is deleted; responses carry the stored status. Draft-nes
 ### D2 — Lock = "has an assignment on that khung", for the caller's own row
 `ALREADY_ASSIGNED` when `assignment.findUnique({ employeeId_subShiftId })` exists for the
 registration's employee and khung — not only when `availability.assignment` is linked and not by
-`status`: a manager may assign directly without linking, and `status` can be stale (D4). Applies to
+`status`: a manager may assign directly without linking, and `status` can be stale (D4). Also
+locked while any assignment is still linked to the registration (`availabilityId`), so moving an
+assignment to another khung can't leave an editable `ASSIGNED` row whose withdrawal would null
+the link (code review). Check-then-write is not transactional: a manager assigning in the same
+instant can still race an employee edit — accepted residual risk (the manager sees the result). Applies to
 `update` (only the owner can update) and to `remove` when the row is the caller's own; an Admin
 deleting someone else's row keeps today's behaviour (the assignment is unlinked; P3 would then
 report `NOT_REGISTERED`). Order: not found → ownership/permission → `ALREADY_ASSIGNED` → closed →
@@ -40,8 +44,9 @@ startTime and endTime are required…".
 ### D4 — Unassign resets the registration
 `AssignmentsService.remove` deletes and, when `existing.availabilityId` is set, updates that
 registration to `REGISTERED` in one `$transaction`, mirroring `create` (which flips it to `ASSIGNED`
-inside its transaction without a separate availability audit row; the assignment's `delete` audit
-`before` carries `availabilityId`). Moving an assignment to another khung keeps its link as today
+inside its transaction). Both flips are audited on `availability` (`update`, before/after), and the
+assignment's own create/delete audit row moves inside the same transaction (`record(…, tx)`, CLAUDE.md
+audit convention — code review). Moving an assignment to another khung keeps its link as today
 (out of scope).
 
 ### D5 — Drop the column
