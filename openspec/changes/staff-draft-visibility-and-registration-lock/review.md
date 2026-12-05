@@ -24,5 +24,5 @@
 
 - `pnpm test`: all green (unit).
 - `tsc`: 5 errors, all in untouched spec files, identical on `develop`.
-- eslint on changed files: 0 errors (1 pre-existing warning in `availability.service.spec.ts`).
+- eslint on changed files: 0 errors (2 pre-existing `no-unsafe-argument` warnings in spec files).
 - `pnpm test:e2e --runInBand`: 17/18 suites; the only failure is `payroll-crud` (2 tests, Manager PATCH bonus → 404), pre-existing on `develop`.
