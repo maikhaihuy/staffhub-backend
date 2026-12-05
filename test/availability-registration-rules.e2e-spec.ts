@@ -291,6 +291,7 @@ describe('Availability registration rules & planned window (e2e)', () => {
         request(server()).get(`/assignments?subShiftId=${truaDraftId}`),
       ).expect(200);
       expect(own.body.map((a: any) => a.id)).toEqual([assignment.body.id]);
+      expect(own.body[0].subShift.masterShift.publishedAt).toBeNull();
       const mine = await asEmployee(
         request(server()).get(`/availability/${availabilityId}`),
       ).expect(200);

@@ -6,7 +6,15 @@ export const assignmentInclude = {
   subShift: {
     include: {
       masterShift: {
-        select: { id: true, branchId: true, title: true, workDate: true },
+        // publishedAt: null = draft (Nháp) day; staff see their own draft
+        // assignments and the frontend labels them from this (D8).
+        select: {
+          id: true,
+          branchId: true,
+          title: true,
+          workDate: true,
+          publishedAt: true,
+        },
       },
     },
   },

@@ -48,7 +48,8 @@ export class AssignmentResponseDto {
   availability?: unknown;
 
   @ApiProperty({
-    description: 'Sub shift with master shift summary',
+    description:
+      'Sub shift with master shift summary (`masterShift`: id, branchId, title, workDate, publishedAt — null = draft day)',
     required: false,
   })
   subShift?: unknown;
