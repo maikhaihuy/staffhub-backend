@@ -124,7 +124,6 @@ describe('LeaveRequestsService row-scoping', () => {
         {
           assignmentId: 5,
           absenceEmployeeId: 99,
-          replacementEmployeeId: 7,
         } as any,
         1,
         scopedAbility(42),
@@ -155,7 +154,6 @@ describe('LeaveRequestsService row-scoping', () => {
         {
           assignmentId: 5,
           absenceEmployeeId: 99,
-          replacementEmployeeId: 7,
         } as any,
         1,
         unscopedAbility,
@@ -179,7 +177,6 @@ describe('LeaveRequestsService row-scoping', () => {
           {
             assignmentId: 5,
             absenceEmployeeId: 42,
-            replacementEmployeeId: 7,
           } as any,
           1,
           scopedAbility(42),
@@ -217,7 +214,6 @@ describe('LeaveRequestsService row-scoping', () => {
               {
                 assignmentId: 5,
                 absenceEmployeeId: 42,
-                replacementEmployeeId: 7,
                 status,
               } as any,
               1,
@@ -235,7 +231,6 @@ describe('LeaveRequestsService row-scoping', () => {
           {
             assignmentId: 5,
             absenceEmployeeId: 42,
-            replacementEmployeeId: 7,
           } as any,
           1,
           scopedAbility(42),
@@ -342,6 +337,121 @@ describe('LeaveRequestsService row-scoping', () => {
       });
     });
 
+    describe('replacement on create (B36 remainder, D9)', () => {
+      const approverAbility = caslAbilityFactory.createForUser({
+        permissions: [
+          { action: 'create', subject: 'leave-requests' },
+          { action: 'approve', subject: 'leave-requests' },
+        ],
+      });
+
+      beforeEach(() => {
+        (prisma.assignment as any).findUnique.mockResolvedValue({
+          id: 5,
+          employeeId: 42,
+          subShift: { masterShift: { branchId: 3 } },
+        });
+        (prisma.leaveRequest as any).create.mockResolvedValue({ id: 1 });
+      });
+
+      it('creates a leave with no replacement', async () => {
+        (prisma.employee as any).findUnique.mockResolvedValueOnce({ id: 42 });
+
+        await service.create(
+          { assignmentId: 5, absenceEmployeeId: 42 } as any,
+          1,
+          scopedAbility(42),
+          42,
+        );
+
+        expect((prisma.employee as any).findUnique).toHaveBeenCalledTimes(1);
+        expect((prisma.leaveRequest as any).create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              replacementEmployeeId: null,
+              status: 'PENDING',
+            }),
+          }),
+        );
+      });
+
+      it('403s staff naming a replacement', async () => {
+        await expect(
+          service.create(
+            {
+              assignmentId: 5,
+              absenceEmployeeId: 42,
+              replacementEmployeeId: 7,
+            } as any,
+            1,
+            scopedAbility(42),
+            42,
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect((prisma.employee as any).findUnique).not.toHaveBeenCalled();
+        expect((prisma.leaveRequest as any).create).not.toHaveBeenCalled();
+      });
+
+      it('lets an approver name a replacement', async () => {
+        (prisma.employee as any).findUnique
+          .mockResolvedValueOnce({ id: 42 })
+          .mockResolvedValueOnce({ id: 7 });
+
+        await service.create(
+          {
+            assignmentId: 5,
+            absenceEmployeeId: 42,
+            replacementEmployeeId: 7,
+          } as any,
+          1,
+          approverAbility,
+          3,
+        );
+
+        expect((prisma.leaveRequest as any).create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ replacementEmployeeId: 7 }),
+          }),
+        );
+      });
+
+      it('400s an approver naming the absent employee as replacement', async () => {
+        (prisma.employee as any).findUnique.mockResolvedValue({ id: 42 });
+
+        await expect(
+          service.create(
+            {
+              assignmentId: 5,
+              absenceEmployeeId: 42,
+              replacementEmployeeId: 42,
+            } as any,
+            1,
+            approverAbility,
+            3,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('404s an approver naming an unknown replacement', async () => {
+        (prisma.employee as any).findUnique
+          .mockResolvedValueOnce({ id: 42 })
+          .mockResolvedValueOnce(null);
+
+        await expect(
+          service.create(
+            {
+              assignmentId: 5,
+              absenceEmployeeId: 42,
+              replacementEmployeeId: 777,
+            } as any,
+            1,
+            approverAbility,
+            3,
+          ),
+        ).rejects.toBeInstanceOf(NotFoundException);
+      });
+    });
+
     it('records an audit log entry on success', async () => {
       (prisma.assignment as any).findUnique.mockResolvedValue({
         id: 5,
@@ -359,7 +469,6 @@ describe('LeaveRequestsService row-scoping', () => {
         {
           assignmentId: 5,
           absenceEmployeeId: 42,
-          replacementEmployeeId: 7,
         } as any,
         9,
         scopedAbility(42),
@@ -421,6 +530,63 @@ describe('LeaveRequestsService row-scoping', () => {
     });
 
     it('lets an approver decide via update', async () => {
+      await service.update(
+        1,
+        { status: 'APPROVED' } as any,
+        9,
+        approverAbility,
+      );
+      expect((prisma.leaveRequest as any).update).toHaveBeenCalled();
+    });
+    it('403s an updater without approve setting or clearing the replacement', async () => {
+      for (const replacementEmployeeId of [8, null]) {
+        await expect(
+          service.update(
+            1,
+            { replacementEmployeeId } as any,
+            9,
+            updaterAbility,
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+      }
+      expect((prisma.leaveRequest as any).update).not.toHaveBeenCalled();
+    });
+
+    it('lets an approver set the replacement later', async () => {
+      (prisma as any).employee.findUnique.mockResolvedValue({ id: 8 });
+      await service.update(
+        1,
+        { replacementEmployeeId: 8 } as any,
+        9,
+        approverAbility,
+      );
+      expect((prisma.leaveRequest as any).update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ replacementEmployeeId: 8 }),
+        }),
+      );
+    });
+
+    it('lets an approver clear the replacement with null', async () => {
+      await service.update(
+        1,
+        { replacementEmployeeId: null } as any,
+        9,
+        approverAbility,
+      );
+      expect((prisma as any).employee.findUnique).not.toHaveBeenCalled();
+      expect((prisma.leaveRequest as any).update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ replacementEmployeeId: null }),
+        }),
+      );
+    });
+
+    it('lets an approver approve a leave with no replacement', async () => {
+      (prisma.leaveRequest as any).findUnique.mockResolvedValue({
+        ...existing,
+        replacementEmployeeId: null,
+      });
       await service.update(
         1,
         { status: 'APPROVED' } as any,

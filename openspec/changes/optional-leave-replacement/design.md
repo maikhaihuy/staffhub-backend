@@ -52,3 +52,11 @@ manager re-assigns on the week screen per D9); B4 (Manager leave grants not bran
   replacement or delete the request) before
   `ALTER TABLE "leave_requests" ALTER COLUMN "replacementEmployeeId" SET NOT NULL;`
   and removing the migration row from `_prisma_migrations`.
+
+## Implementation notes
+
+- Making the relation optional would flip Prisma's default `onDelete` from `Restrict` to
+  `SetNull`; the relation is pinned to `onDelete: Restrict` so deleting an employee who is a
+  replacement stays blocked, as today. The migration is therefore only `DROP NOT NULL`.
+- Existing tests that had staff (or a create-only Manager ability) send a replacement were
+  updated: under D9 that is now a 403.
