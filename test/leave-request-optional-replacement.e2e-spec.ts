@@ -66,7 +66,12 @@ describe('Leave request optional replacement (e2e)', () => {
       await as(employeeToken)(request(server()).post('/leave-requests'))
         .send({ assignmentId: ownAssignmentId, absenceEmployeeId: employeeId })
         .expect(201)
-    ).body as { id: number; status: string; replacementEmployeeId: unknown };
+    ).body as {
+      id: number;
+      status: string;
+      replacementEmployeeId: unknown;
+      replacementEmployee?: unknown;
+    };
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -210,6 +215,7 @@ describe('Leave request optional replacement (e2e)', () => {
     const leave = await fileOwnLeave();
     expect(leave.status).toBe('PENDING');
     expect(leave.replacementEmployeeId).toBeNull();
+    expect(leave.replacementEmployee).toBeUndefined();
   });
 
   it('staff cannot name a replacement (403, nothing created)', async () => {
@@ -280,9 +286,23 @@ describe('Leave request optional replacement (e2e)', () => {
     await as(updaterToken)(request(server()).put(`/leave-requests/${id}`))
       .send({ reason: 'Ốm' })
       .expect(200);
+    await as(updaterToken)(request(server()).put(`/leave-requests/${id}`))
+      .send({ note: 'Đã báo quản lý' })
+      .expect(200);
   });
 
   it('replacement must be a different, existing employee', async () => {
+    const onBehalf = {
+      assignmentId: ownAssignmentId,
+      absenceEmployeeId: employeeId,
+    };
+    await as(managerToken)(request(server()).post('/leave-requests'))
+      .send({ ...onBehalf, replacementEmployeeId: employeeId })
+      .expect(400);
+    await as(managerToken)(request(server()).post('/leave-requests'))
+      .send({ ...onBehalf, replacementEmployeeId: 999999999 })
+      .expect(404);
+
     const { id } = await fileOwnLeave();
     await as(managerToken)(request(server()).put(`/leave-requests/${id}`))
       .send({ replacementEmployeeId: employeeId })
