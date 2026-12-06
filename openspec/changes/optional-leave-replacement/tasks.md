@@ -21,4 +21,4 @@
 ## 4. Review
 
 - [x] 4.1 Run spec-reviewer and code-reviewer; record findings and fixes in `review.md`
-- [ ] 4.2 PR body: API changes (nullable `replacementEmployeeId`, approver-only), Migration (+ rollback), Seed: none
+- [x] 4.2 PR body: API changes (nullable `replacementEmployeeId`, approver-only), Migration (+ rollback), Seed: none
