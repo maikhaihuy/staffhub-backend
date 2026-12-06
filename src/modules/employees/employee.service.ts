@@ -429,7 +429,7 @@ export class EmployeesService {
         action,
         SUBJECT,
         { employeeBranches: [{ branchId }] },
-        'You can only assign employees to branches you manage',
+        'Bạn chỉ được gán nhân viên vào chi nhánh mình quản lý',
       );
     }
   }

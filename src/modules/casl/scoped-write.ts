@@ -24,7 +24,7 @@ export function assertCanWrite(
   action: string,
   subjectType: string,
   candidate: Record<string, unknown>,
-  message = 'You can only change data of branches you manage',
+  message = 'Bạn chỉ được thay đổi dữ liệu của chi nhánh mình quản lý',
 ): void {
   if (!ability.can(action, asSubject(subjectType, { ...candidate }))) {
     throw new ForbiddenException(message);

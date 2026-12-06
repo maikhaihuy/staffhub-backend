@@ -133,7 +133,7 @@ export class CoverageRequirementsService {
   ) {
     if (!ability.can(action, subject(SUBJECT, { branchId }))) {
       throw new ForbiddenException(
-        'You can only manage coverage requirements for branches you manage',
+        'Bạn chỉ được quản lý định mức nhân sự của chi nhánh mình quản lý',
       );
     }
   }
