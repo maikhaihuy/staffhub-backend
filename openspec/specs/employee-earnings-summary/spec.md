@@ -2,7 +2,10 @@
 
 ## Purpose
 
-TBD
+Lets an employee see what they have earned so far — shift pay, approved overtime
+and bonus over a date range (default: the current month) — together with the
+total paid in their most recent finalized pay period, scoped by the same row-level
+permissions as the payroll entries themselves.
 
 ## Requirements
 
