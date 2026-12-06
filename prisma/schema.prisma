@@ -627,11 +627,11 @@ model LeaveRequest {
   id                    Int        @id @default(autoincrement())
   assignmentId          Int
   absenceEmployeeId     Int
-  replacementEmployeeId Int
+  replacementEmployeeId Int?
   approvedId            Int?
   assignment            Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   absenceEmployee       Employee   @relation("AbsenceEmployee", fields: [absenceEmployeeId], references: [id])
-  replacementEmployee   Employee   @relation("ReplacementEmployee", fields: [replacementEmployeeId], references: [id])
+  replacementEmployee   Employee?  @relation("ReplacementEmployee", fields: [replacementEmployeeId], references: [id], onDelete: Restrict)
 
   reason     String?
   note       String?

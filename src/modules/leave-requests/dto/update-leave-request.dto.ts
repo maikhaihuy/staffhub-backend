@@ -1,16 +1,26 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsInt, IsString, IsOptional, IsEnum } from 'class-validator';
+import {
+  IsInt,
+  IsString,
+  IsOptional,
+  IsEnum,
+  ValidateIf,
+} from 'class-validator';
 import { LeaveStatus } from '@prisma/client';
 
 export class UpdateLeaveRequestDto {
   @ApiProperty({
-    description: 'Replacement employee ID',
+    description:
+      'Replacement employee ID; null clears it, omitted leaves it unchanged. Requires approve:leave-requests',
     required: false,
+    nullable: true,
+    type: Number,
     example: 2,
   })
+  @ValidateIf((_, value) => value !== null)
   @IsOptional()
   @IsInt()
-  replacementEmployeeId?: number;
+  replacementEmployeeId?: number | null;
 
   @ApiProperty({
     description: 'Reason for leave',

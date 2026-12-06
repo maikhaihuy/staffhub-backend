@@ -19,7 +19,7 @@ import { assertCanWrite } from '@modules/casl/scoped-write';
 
 const SUBJECT = 'leave-requests';
 const APPROVE_REQUIRED =
-  'Only an approver of this leave request may set its status';
+  'Only an approver of this leave request may set its status or replacement';
 
 /** Assignment with the branch shape used by branch-scoped conditions. */
 const assignmentBranchInclude = {
@@ -32,7 +32,7 @@ const assignmentBranchInclude = {
  */
 function approveCandidate(
   absenceEmployeeId: number,
-  replacementEmployeeId: number,
+  replacementEmployeeId: number | null,
   assignment: {
     id: number;
     employeeId: number;
@@ -98,22 +98,20 @@ export class LeaveRequestsService {
       );
     }
 
-    // Filing an already-decided leave is an approval (B36): only a caller
-    // who may approve leave requests may set a status other than PENDING,
-    // whichever role granted `create`.
+    // Filing an already-decided leave, or naming the replacement, is an
+    // approver's call (B36, D9: staff do not pick a replacement): only a
+    // caller who may approve leave requests may set a status other than
+    // PENDING or a replacement, whichever role granted `create`.
     // Checked against the concrete row, so a conditional `approve` grant
     // (e.g. self- or branch-scoped) only covers the rows it matches.
     const status = createDto.status ?? LeaveStatus.PENDING;
-    if (status !== LeaveStatus.PENDING) {
+    const replacementEmployeeId = createDto.replacementEmployeeId ?? null;
+    if (status !== LeaveStatus.PENDING || replacementEmployeeId !== null) {
       assertCanWrite(
         ability,
         'approve',
         SUBJECT,
-        approveCandidate(
-          absenceEmployeeId,
-          createDto.replacementEmployeeId,
-          assignment,
-        ),
+        approveCandidate(absenceEmployeeId, replacementEmployeeId, assignment),
         APPROVE_REQUIRED,
       );
     }
@@ -129,29 +127,31 @@ export class LeaveRequestsService {
       );
     }
 
-    // Verify replacement employee exists
-    const replacementEmployee = await this.prisma.employee.findUnique({
-      where: { id: createDto.replacementEmployeeId },
-    });
+    if (replacementEmployeeId !== null) {
+      // Verify replacement employee exists
+      const replacementEmployee = await this.prisma.employee.findUnique({
+        where: { id: replacementEmployeeId },
+      });
 
-    if (!replacementEmployee) {
-      throw new NotFoundException(
-        `Employee with ID ${createDto.replacementEmployeeId} not found`,
-      );
-    }
+      if (!replacementEmployee) {
+        throw new NotFoundException(
+          `Employee with ID ${replacementEmployeeId} not found`,
+        );
+      }
 
-    // Check if absence and replacement are different
-    if (absenceEmployeeId === createDto.replacementEmployeeId) {
-      throw new BadRequestException(
-        'Absence employee and replacement employee must be different',
-      );
+      // Check if absence and replacement are different
+      if (absenceEmployeeId === replacementEmployeeId) {
+        throw new BadRequestException(
+          'Absence employee and replacement employee must be different',
+        );
+      }
     }
 
     const leaveRequest = await this.prisma.leaveRequest.create({
       data: {
         assignmentId: createDto.assignmentId,
         absenceEmployeeId,
-        replacementEmployeeId: createDto.replacementEmployeeId,
+        replacementEmployeeId,
         reason: createDto.reason,
         note: createDto.note,
         status,
@@ -260,10 +260,14 @@ export class LeaveRequestsService {
     }
 
     // Deciding a leave through the generic update is an approval (B36) —
-    // the dedicated approve endpoint is the normal path.
+    // the dedicated approve endpoint is the normal path. Naming, changing
+    // or clearing (`null`) the replacement is likewise an approver's call
+    // (D9); an omitted replacement is left unchanged.
+    const replacementSent = updateDto.replacementEmployeeId !== undefined;
     if (
-      updateDto.status !== undefined &&
-      updateDto.status !== LeaveStatus.PENDING
+      replacementSent ||
+      (updateDto.status !== undefined &&
+        updateDto.status !== LeaveStatus.PENDING)
     ) {
       assertCanWrite(
         ability,
@@ -271,16 +275,20 @@ export class LeaveRequestsService {
         SUBJECT,
         approveCandidate(
           existingRequest.absenceEmployeeId,
-          updateDto.replacementEmployeeId ??
-            existingRequest.replacementEmployeeId,
+          replacementSent
+            ? (updateDto.replacementEmployeeId ?? null)
+            : existingRequest.replacementEmployeeId,
           existingRequest.assignment,
         ),
         APPROVE_REQUIRED,
       );
     }
 
-    // If updating replacement employee, verify they exist
-    if (updateDto.replacementEmployeeId) {
+    // If naming a replacement employee, verify they exist
+    if (
+      updateDto.replacementEmployeeId !== undefined &&
+      updateDto.replacementEmployeeId !== null
+    ) {
       const replacementEmployee = await this.prisma.employee.findUnique({
         where: { id: updateDto.replacementEmployeeId },
       });

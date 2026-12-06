@@ -11,9 +11,15 @@ export class CreateLeaveRequestDto {
   @IsInt()
   absenceEmployeeId: number;
 
-  @ApiProperty({ description: 'Replacement employee ID', example: 2 })
+  @ApiProperty({
+    description:
+      'Replacement employee ID. Optional; requires approve:leave-requests (staff do not pick a replacement, D9)',
+    required: false,
+    example: 2,
+  })
+  @IsOptional()
   @IsInt()
-  replacementEmployeeId: number;
+  replacementEmployeeId?: number;
 
   @ApiProperty({
     description: 'Reason for leave',

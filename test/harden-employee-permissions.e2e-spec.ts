@@ -316,7 +316,7 @@ describe('Harden Employee permissions (e2e)', () => {
     const leave = (status?: string) => ({
       assignmentId: ownAssignmentId,
       absenceEmployeeId: employeeId,
-      replacementEmployeeId: colleagueId,
+      // Staff do not pick a replacement (D9, optional-leave-replacement).
       ...(status ? { status } : {}),
     });
 

@@ -12,8 +12,13 @@ export class LeaveRequestDto {
   @ApiProperty({ description: 'Absence employee ID', example: 1 })
   absenceEmployeeId!: number;
 
-  @ApiProperty({ description: 'Replacement employee ID', example: 2 })
-  replacementEmployeeId!: number;
+  @ApiProperty({
+    description: 'Replacement employee ID (null until an approver names one)',
+    type: Number,
+    nullable: true,
+    example: 2,
+  })
+  replacementEmployeeId!: number | null;
 
   @ApiProperty({ description: 'Approved by user ID', required: false })
   approvedId?: number | null;
@@ -67,8 +72,13 @@ export class LeaveRequestLiteDto {
   @ApiProperty({ description: 'Absence employee ID', example: 1 })
   absenceEmployeeId!: number;
 
-  @ApiProperty({ description: 'Replacement employee ID', example: 2 })
-  replacementEmployeeId!: number;
+  @ApiProperty({
+    description: 'Replacement employee ID (null until an approver names one)',
+    type: Number,
+    nullable: true,
+    example: 2,
+  })
+  replacementEmployeeId!: number | null;
 
   @ApiProperty({ description: 'Approved by user ID', required: false })
   approvedId?: number | null;
