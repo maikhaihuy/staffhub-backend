@@ -332,7 +332,23 @@ describe('Payroll earnings summary & bonus (e2e)', () => {
       .expect(403);
   });
 
+  it('Manager who does not manage the entry branch cannot set a bonus (404)', async () => {
+    // Manager's update:payroll-entries grant is scoped to $managedBranches;
+    // an out-of-scope entry is reported as not found.
+    await request(app.getHttpServer())
+      .patch(`/payroll-entries/${payrollEntryId}/bonus`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ bonus: 999 })
+      .expect(404);
+  });
+
   it('Manager sets a bonus, and it is reflected in a subsequent summary call', async () => {
+    await request(app.getHttpServer())
+      .post(`/users/${managerUserId}/manager-branches`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ branchIds: [branchId] })
+      .expect(201);
+
     const patchRes = await request(app.getHttpServer())
       .patch(`/payroll-entries/${payrollEntryId}/bonus`)
       .set('Authorization', `Bearer ${managerToken}`)
